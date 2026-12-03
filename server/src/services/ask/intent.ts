@@ -1,6 +1,6 @@
 /**
- * Ask RAMP intent model. A rule-based parser always runs (works with no AI configured);
- * when an LLM is configured it refines the intent, and IDs are always re-validated against the DB.
+ * Ask RAMP intent model. A rule-based parser always runs.
+ * Azure OpenAI refines the intent only when an admin has turned that switch on, and IDs are always re-checked against the database.
  */
 import type { AvailabilityStatus } from "../../generated/prisma/client.js";
 import type { SkillIndex } from "../skills/normalizer.js";

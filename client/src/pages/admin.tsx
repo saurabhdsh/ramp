@@ -471,7 +471,7 @@ export function SettingsPage() {
           </div>
         </div>
         <p className="mt-3 text-[11px] text-[var(--ink-muted)]">
-          Set AI_PROVIDER=openai (Azure OpenAI via OPENAI_BASE_URL) or anthropic on the server to enable JD skill extraction, intent parsing and recruiter-style rationale. Ranking is always done by the deterministic engine.
+          Ask stays on this server unless Azure OpenAI is switched on from the Ask page. That switch sends only the question and the answer already calculated here. Ranking stays on the matching engine. A job description with no skill columns, an uploaded SOP, and Explain on one RGS can still call the model when a key is set.
         </p>
       </Card>
       {editable && (

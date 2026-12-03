@@ -86,6 +86,6 @@ Each upload replaces that list. People missing from a talent-pool file leave the
 
 ## AI
 
-Ask RAMP never calls Azure OpenAI or any other model. The question, RGS IDs, skills, open positions, people, and SOP text stay on the VM. The answer is built from the sheets already stored there.
+Ask RAMP answers on the VM. An admin can turn on Azure OpenAI from the Ask page. Off is the default, and while it is off nothing is sent. On, Azure OpenAI receives only that question and the answer already calculated here, so it can phrase the reply. It does not receive the SOP, the workbooks, or anyone who was not already in that answer. A reply that adds a number or an ID is discarded and the local answer is kept.
 
 With `openai`, `azure`, or `anthropic`, a model is used only outside Ask: reading skills from a job description that has no skill columns, turning an uploaded SOP into matching rules, and writing a short rationale on the workbench for people the engine has already ranked. It never ranks or selects people.

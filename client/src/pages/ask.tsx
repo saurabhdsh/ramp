@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUp, Sparkles } from "lucide-react";
 import { api } from "../lib/api";
+import { useAuth } from "../stores/auth";
 import type { ProfileCard } from "../lib/types";
-import { AvailabilityBadge, PriorityBadge, RgsStatusBadge, ScoreBar, SkillChip, TierBadge, Avatar } from "../components/ui";
+import { AvailabilityBadge, PriorityBadge, RgsStatusBadge, ScoreBar, SkillChip, TierBadge, Avatar, Toggle } from "../components/ui";
 
 type Block =
   | { type: "requirement"; requirement: { id: string; rgsId: string; title: string; account: string | null; location: string | null; experience: string; grade: string | null; positions: number; status: string; priority: string; mandatory: string[]; desired: string[] } }
@@ -13,6 +14,7 @@ type Block =
   | { type: "stats"; title: string; items: { label: string; value: number | string }[] };
 
 type AskResponse = { answer: string; blocks: Block[]; provider: string; latencyMs: number; intent: { kind: string } };
+type AskMode = { enabled: boolean; active: boolean; keyReady: boolean; provider: string };
 type Turn = { q: string; r?: AskResponse; error?: string };
 
 const SUGGESTIONS = [
@@ -145,11 +147,18 @@ function BlockView({ b }: { b: Block }) {
 }
 
 export function AskPage() {
+  const { can } = useAuth();
+  const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const [turns, setTurns] = useState<Turn[]>([]);
   const [q, setQ] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
   const history = useQuery({ queryKey: ["ask-history"], queryFn: () => api<{ id: string; question: string }[]>("/api/ask/history") });
+  const mode = useQuery({ queryKey: ["ask-mode"], queryFn: () => api<AskMode>("/api/ask/mode") });
+  const setMode = useMutation({
+    mutationFn: (enabled: boolean) => api<AskMode>("/api/ask/mode", { method: "PUT", body: JSON.stringify({ enabled }) }),
+    onSuccess: (next) => qc.setQueryData(["ask-mode"], next),
+  });
 
   const ask = useMutation({
     mutationFn: (question: string) => api<AskResponse>("/api/ask", { method: "POST", body: JSON.stringify({ question }) }),
@@ -190,8 +199,29 @@ export function AskPage() {
             Ask RAMP <Sparkles size={22} className="text-[var(--accent)]" />
           </h1>
           <p className="mt-1 text-[13px] text-[var(--ink-muted)]">
-            Ask in plain language about open RGS or the talent pool. Counts and people come from the sheets, and the model is not allowed to invent them.
+            Ask in plain language about open RGS or the talent pool. Counts and people come from the sheets on this server.
           </p>
+          <div className="mt-3 max-w-xl rounded-xl border border-[var(--line)] bg-white px-4 py-3">
+            {can("settings:write") && mode.data?.keyReady ? (
+              <Toggle
+                checked={Boolean(mode.data?.enabled)}
+                label="Use Azure OpenAI"
+                onChange={(v) => {
+                  if (v && !confirm("Azure OpenAI will receive each question and the answer already calculated here. The SOP and the full sheets are not sent. A reply that adds a number or an ID is discarded.")) return;
+                  setMode.mutate(v);
+                }}
+              />
+            ) : (
+              <div className="text-[12px] font-semibold">{mode.data?.active ? "Azure OpenAI is on" : "Answers stay on this server"}</div>
+            )}
+            <p className="mt-1.5 text-[12px] leading-relaxed text-[var(--ink-muted)]">
+              {mode.data?.active
+                ? "On for Ask. Each question and the short answer already calculated here go to your Azure OpenAI. The SOP, the workbooks, and anyone not already in that answer stay on this server."
+                : mode.data && !mode.data.keyReady
+                  ? "The Azure OpenAI key is not set, so Ask cannot call it. Answers stay on this server."
+                  : "Off. Nothing from Ask is sent to Azure OpenAI."}
+            </p>
+          </div>
         </header>
 
         <div className="flex-1 space-y-8">
