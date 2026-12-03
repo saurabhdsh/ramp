@@ -201,7 +201,8 @@ async function applyNamedAccount(question: string, intent: Intent): Promise<Inte
       distinct: ["account"],
       select: { account: true },
     });
-    account = bestAccountName(phrase, names.flatMap((n) => (n.account ? [n.account] : []))) ?? phrase;
+    const known = names.flatMap((n) => (n.account ? [n.account] : []));
+    account = bestAccountName(phrase, known) ?? bestAccountName(phrase.split(/\s+/)[0] ?? "", known);
   } else {
     const names = await prisma.requirement.findMany({
       where: { account: { not: null } },
@@ -241,7 +242,13 @@ async function answerSheetQuestion(question: string): Promise<{ answer: string; 
   });
   const records = reqs.map((row) => ({ id: row.id, record: sheetRecord(row.raw, row.account, row.workMode) }));
   const headers = [...new Set([...OPEN_RGS_HEADERS, ...records.flatMap((row) => Object.keys(row.record))])];
-  const plans = planColumnQuery(question, headers, buildSheetCells(records.map((row) => row.record)));
+  const skillNames = await prisma.skill.findMany({ select: { name: true } });
+  const cells = buildSheetCells(records.map((row) => row.record));
+  for (const skill of skillNames) {
+    const name = skill.name.trim();
+    if (name.length >= 3 && name.length <= 60) cells.push({ column: "Skill", value: name, count: 1 });
+  }
+  const plans = planColumnQuery(question, headers, cells);
   if (!plans?.length) return null;
 
   const blocks: AskResponse["blocks"] = [];
@@ -286,6 +293,33 @@ async function describeColumn(
     });
     const listed = shown.slice(0, 8).map((row) => `${row.name} ${row.count}`).join(", ");
     return `${rows.length} open RGS${where}. An RGS is counted once under each mandatory skill${listed ? `: ${listed}` : ""}.`;
+  }
+
+  if (plan.mode === "count" && plan.and && plan.values?.length) {
+    const columnFilters = plan.values.filter((value) => value.header !== "Skill");
+    const skillFilters = plan.values.filter((value) => value.header === "Skill");
+    let matched = records.filter((row) => columnFilters.every((value) => cellMatches(columnValue(row.record, value.header), value.phrase)));
+    if (skillFilters.length && matched.length) {
+      const links = await prisma.requirementSkill.findMany({
+        where: { importance: "MANDATORY", requirementId: { in: matched.map((row) => row.id) } },
+        select: { requirementId: true, skill: { select: { name: true } } },
+      });
+      const byReq = new Map<string, string[]>();
+      for (const link of links) {
+        const list = byReq.get(link.requirementId) ?? [];
+        list.push(link.skill.name);
+        byReq.set(link.requirementId, list);
+      }
+      matched = matched.filter((row) => skillFilters.every((value) => (byReq.get(row.id) ?? []).some((name) => cellMatches(name, value.phrase))));
+    }
+    const who = columnFilters.map((value) => pretty(value.label || value.phrase)).join(", ") || "There";
+    const skillLabel = skillFilters.map((value) => pretty(value.label || value.phrase)).join(", ");
+    blocks.push({
+      type: "stats",
+      title: columnFilters.length ? `Open RGS for ${who}` : "Open RGS",
+      items: [{ label: skillLabel || "Open RGS", value: matched.length }],
+    });
+    return `${who} has ${matched.length} open RGS${skillLabel ? ` for ${skillLabel}` : ""}.`;
   }
 
   if (plan.mode === "count" && plan.phrase) {
@@ -346,7 +380,8 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
   let answer = "";
   const blocked = intent.kind === "MATCH_RGS" || intent.kind === "RGS_STATUS" || intent.kind === "PROFILE_FIT" || intent.kind === "GAP_RGS" || intent.kind === "POOL";
   const namedPeople = intent.kind === "SEARCH_PROFILES" || intent.kind === "SKILL_SUPPLY";
-  const canUseColumns = !intent.rgsIds.length && !intent.employeeIds.length && !blocked && (!namedPeople || isBreakupQuestion(question));
+  const aboutOpenRgs = /\b(rgs|requirements?|openings?|demands?)\b/i.test(question);
+  const canUseColumns = !intent.rgsIds.length && !intent.employeeIds.length && !blocked && (!namedPeople || isBreakupQuestion(question) || aboutOpenRgs);
   const sheet = canUseColumns ? await answerSheetQuestion(question) : null;
 
   if (sheet) {

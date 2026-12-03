@@ -13,6 +13,9 @@ const cells: SheetCell[] = [
   { column: "Horizontal BG / Cluster", value: "BFSI", count: 12 },
   { column: "Requirement Parent Iou", value: "Health", count: 8 },
   { column: "Requirement Country", value: "USA", count: 20 },
+  { column: "Skill", value: "Dynatrace E3", count: 1 },
+  { column: "Skill", value: "Dynatrace E1", count: 1 },
+  { column: "Skill", value: "Digital", count: 61 },
 ];
 
 function headersOf(plans: ReturnType<typeof planColumnQuery>) {
@@ -51,6 +54,16 @@ describe("open RGS column questions", () => {
     expect(company?.[0].values?.map((value) => value.phrase)).toEqual(["bank of america", "cigna"]);
     const missing = planColumnQuery("how many open requirements from Humana and Zenith", OPEN_RGS_HEADERS, cells);
     expect(missing?.[0].values?.map((value) => value.phrase)).toEqual(["humana", "zenith"]);
+  });
+
+  it("counts a customer and a skill together", () => {
+    const plans = planColumnQuery("is there any open requirement for humana for dynatrace e3", OPEN_RGS_HEADERS, cells);
+    expect(plans).toHaveLength(1);
+    expect(plans?.[0].and).toBe(true);
+    expect(plans?.[0].values?.map((value) => `${value.header}:${value.phrase}`)).toEqual([
+      "Customer Name:humana",
+      "Skill:dynatrace e3",
+    ]);
   });
 
   it("filters a breakup for every name in the club", () => {

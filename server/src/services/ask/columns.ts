@@ -147,6 +147,8 @@ export type ColumnPlan = {
   phrase?: string;
   label?: string;
   values?: ValueMatch[];
+  /** When set, every value must match the same open RGS. Otherwise values on one column are alternatives. */
+  and?: boolean;
   filter?: ValueMatch;
 };
 
@@ -178,7 +180,7 @@ export function isBreakupQuestion(q: string): boolean {
 }
 
 function isCountQuestion(q: string): boolean {
-  return /\b(how many|how much|count|number of)\b/.test(headerKey(q));
+  return /\b(how many|how much|count|number of|is there any|are there any|are there|is there)\b/.test(headerKey(q));
 }
 
 function resolveHeader(wanted: string, headers: string[], skill = false): { header: string; skill: boolean } | null {
@@ -258,6 +260,7 @@ function leftoverPhrases(question: string, used: string[]): string[] {
     if (p) key = key.split(p).join(" ");
   }
   const content = (w: string) => w.length >= 3 && !GENERIC.has(w) && !VALUE_SKIP.has(w) && !WEAK.has(w);
+  const level = (w: string) => /^e\d$/.test(w);
   const bridge = (w: string) => w === "of" || w === "the" || w === "de";
   const phrases: string[] = [];
   let span: string[] = [];
@@ -273,7 +276,7 @@ function leftoverPhrases(question: string, used: string[]): string[] {
     span = [];
   };
   for (const token of key.split(" ").filter(Boolean)) {
-    if (content(token) || (bridge(token) && span.length)) span.push(token);
+    if (content(token) || level(token) || (bridge(token) && span.length)) span.push(token);
     else flush();
   }
   flush();
@@ -295,8 +298,22 @@ function matchedPhrases(question: string, cols: Hit[]): string[] {
   return phrases;
 }
 
+function findEvery(question: string, cells: SheetCell[], used: string[]): ValueMatch[] {
+  const found: ValueMatch[] = [];
+  for (const phrase of leftoverPhrases(question, used)) {
+    const key = headerKey(phrase);
+    if (found.some((item) => headerKey(item.phrase) === key || ` ${headerKey(item.phrase)} `.includes(` ${key} `))) continue;
+    const hit = findValue(phrase, cells, [], used);
+    if (!hit) continue;
+    if (found.some((item) => headerKey(item.header) === headerKey(hit.header) && headerKey(item.phrase) === headerKey(hit.phrase))) continue;
+    found.push(hit);
+  }
+  return found;
+}
+
 function findValues(question: string, cells: SheetCell[], used: string[]): ValueMatch[] {
   const parts = splitClubs(question);
+  if (parts.length === 1) return findEvery(question, cells, used);
   const matched: ValueMatch[] = [];
   const missed: string[] = [];
   for (const part of parts) {
@@ -381,7 +398,12 @@ export function planColumnQuery(question: string, headers: string[], cells: Shee
   const used = matchedPhrases(question, cols);
   const values = findValues(question, cells, used);
   const clubbed = splitClubs(question).length > 1;
+  const headersUsed = new Set(values.map((value) => headerKey(value.header)));
   if (!cols.length && !counting && !breakup && !values.length) return null;
+
+  if (!breakup && values.length > 1 && headersUsed.size > 1) {
+    return [{ header: values[0].header, skill: false, mode: "count", phrase: values[0].phrase, label: values[0].label, values, and: true }];
+  }
 
   if (cols.length && breakup) return cols.flatMap((col) => plansFor(col, values));
 

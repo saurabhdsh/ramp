@@ -6,6 +6,7 @@ describe("account phrase", () => {
     expect(extractAccountPhrase("how many open requirements from Humana")).toBe("Humana");
     expect(extractAccountPhrase("how many open requirement from Humana")).toBe("Humana");
     expect(extractAccountPhrase("open RGS for Becton Dickinson")).toBe("Becton Dickinson");
+    expect(extractAccountPhrase("is there any open requirement for humana for dynatrace e3")).toBe("humana");
   });
 
   it("ignores an overview that names no customer", () => {
