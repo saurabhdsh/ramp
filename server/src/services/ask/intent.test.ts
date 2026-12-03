@@ -10,6 +10,7 @@ describe("account phrase", () => {
 
   it("ignores an overview that names no customer", () => {
     expect(extractAccountPhrase("Give me an overview of open requirements")).toBeNull();
+    expect(extractAccountPhrase("account breakups of open positions")).toBeNull();
   });
 
   it("prefers the stored customer name that matches the phrase", () => {

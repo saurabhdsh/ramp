@@ -1,0 +1,364 @@
+/**
+ * Turns a question about the open RGS sheet into a count or a breakup
+ * on any column that was on that sheet. Matching stays on the server.
+ */
+import { headerKey } from "../ingest/columns.js";
+
+export const OPEN_RGS_HEADERS = [
+  "Bps Flag", "Ba Company Name", "Primary Competency Proficiency Details", "Currency", "Cust Evalutn Flag", "Du Name",
+  "Employee Customer Evaluation Initiated Date", "Customer Name", "Confirmed Person Type", "Confirmed Employee Number",
+  "Employee DU Initiated Date", "Evaluator Emp Id", "Evaluator Emp Name", "GBAMS Confirmed Employee Number",
+  "Gbams Confirmed Employee Name", "Gbams Rmg Id", "Gbams Rmg Name", "Gbams Proposed Name", "Group Customer Name",
+  "Group Customer Same", "Grs Confirmed Employee Name", "Grs Proposed Candidate Name", "Grs Confirmed Employee Number",
+  "Grs Rmg Id", "Grs Status", "Grs Rmg Name", "Horizontal BG / Cluster", "Horizontal Parent Iou", "Horizontal Child Iou",
+  "Last Action Date", "Microskill Proficiency Dtls", "No of Associates Proposed", "Onsite/ Offshore",
+  "Number of Recalled Associate", "Opportunity Remaining Headcount", "Opportunity Total Headcount",
+  "Preferred Source Of Staffing", "Project Du", "Project Type", "Proposed Associate Status", "Proposed By Name",
+  "Proposed By Number", "Proposed By Role", "Proposed Date", "Re-Open Flag", "Realization", "Replacement Employee Number",
+  "Required Designation", "Requirement external sub status", "Requirement sub status", "WON/SWON",
+  "Up/Cross Skilled Resource", "Total Experience", "Staffing Reason", "Role", "Rmg Offshore Branch", "Branch Mapping",
+  "RGS Creation Source", "Requirement Status", "Requirement Start Date", "Month", "QTR", "Requirement Pending With",
+  "Person Type", "Requirement Parent Iou", "Requirement Branch", "Requirement Id", "Requirement Geography",
+  "Requirement End Date", "Requirement Country", "Requirement Type", "Requirement Category", "Requirement BG / Cluster",
+  "Requestor Employee Name", "Requestor Employee ID", "Request Id", "Employee Customer Evaluation Flag", "Confirmed Date",
+  "Confirmed Employee Name", "Associate required in Requirement Country / Any Country", "Requirement Child Iou",
+  "RGS Confirmed by Role", "RGS Confirmed by", "Reqt Confirmed Name", "Request Created On", "Additional Information",
+  "Billing Start Date", "Categorization", "Closed Date", "Confirmed Employee (Depute Branch)", "Competency Type",
+  "Certification Details", "Cancelled Date", "Client Geography", "Confirmed By (Depute Branch)", "Etl Load Date",
+  "Emp New Parent Iou", "GBAMS RGS Status", "Gbams Status", "GRS RGS Status", "HiTalent Flag", "HiTalent Source",
+  "Interbg Status", "Internal Status", "Is Reqt for Customer Location", "Internship type", "Key Responsibilities",
+  "IWMS New Old Flag", "Internship Flag", "Opportunity Id", "Opportunity Name", "Opportunity Start Date",
+  "Opportunity Stage", "Project Number", "Reqt Cancelled Name", "Reqt Cancelled Number", "Reqt Cancelled Role",
+  "Reqt Closed Role", "Reqt Closed Number", "Reqt Closed Name", "Requirement City", "Requirement creation date",
+  "Requirement Location", "Rmg Emp No", "Rmg Emp Name", "Secondary Competency", "Sub Sub Categorization", "Won SP",
+  "SP Mapping", "Sub SP", "Sub Categorization", "Req Cancelled Reason",
+];
+
+const SKILL = "Skill";
+
+const ALIASES: { phrase: string; header: string; skill?: boolean }[] = [
+  { phrase: "horizontal bg cluster", header: "Horizontal BG / Cluster" },
+  { phrase: "horizontal bg platform", header: "Horizontal BG / Cluster" },
+  { phrase: "cluster platform", header: "Horizontal BG / Cluster" },
+  { phrase: "platform cluster", header: "Horizontal BG / Cluster" },
+  { phrase: "horizontal cluster", header: "Horizontal BG / Cluster" },
+  { phrase: "horizontal bg", header: "Horizontal BG / Cluster" },
+  { phrase: "requirement bg cluster", header: "Requirement BG / Cluster" },
+  { phrase: "requirement bg", header: "Requirement BG / Cluster" },
+  { phrase: "requirement cluster", header: "Requirement BG / Cluster" },
+  { phrase: "horizontal parent iou", header: "Horizontal Parent Iou" },
+  { phrase: "horizontal child iou", header: "Horizontal Child Iou" },
+  { phrase: "requirement parent iou", header: "Requirement Parent Iou" },
+  { phrase: "parent iou", header: "Requirement Parent Iou" },
+  { phrase: "requirement child iou", header: "Requirement Child Iou" },
+  { phrase: "child iou", header: "Requirement Child Iou" },
+  { phrase: "employee parent iou", header: "Emp New Parent Iou" },
+  { phrase: "group customer", header: "Group Customer Name" },
+  { phrase: "group account", header: "Group Customer Name" },
+  { phrase: "group client", header: "Group Customer Name" },
+  { phrase: "primary competency", header: "Primary Competency Proficiency Details" },
+  { phrase: "primary skill", header: "Primary Competency Proficiency Details" },
+  { phrase: "secondary competency", header: "Secondary Competency" },
+  { phrase: "secondary skill", header: "Secondary Competency" },
+  { phrase: "microskill", header: SKILL, skill: true },
+  { phrase: "micro skill", header: SKILL, skill: true },
+  { phrase: "mandatory skill", header: SKILL, skill: true },
+  { phrase: "mandatory skills", header: SKILL, skill: true },
+  { phrase: "skill", header: SKILL, skill: true },
+  { phrase: "skills", header: SKILL, skill: true },
+  { phrase: "competency", header: SKILL, skill: true },
+  { phrase: "competencies", header: SKILL, skill: true },
+  { phrase: "customer name", header: "Customer Name" },
+  { phrase: "account", header: "Customer Name" },
+  { phrase: "accounts", header: "Customer Name" },
+  { phrase: "customer", header: "Customer Name" },
+  { phrase: "customers", header: "Customer Name" },
+  { phrase: "client", header: "Customer Name" },
+  { phrase: "clients", header: "Customer Name" },
+  { phrase: "requirement country", header: "Requirement Country" },
+  { phrase: "country", header: "Requirement Country" },
+  { phrase: "client geography", header: "Client Geography" },
+  { phrase: "requirement geography", header: "Requirement Geography" },
+  { phrase: "geography", header: "Requirement Geography" },
+  { phrase: "requirement city", header: "Requirement City" },
+  { phrase: "city", header: "Requirement City" },
+  { phrase: "requirement location", header: "Requirement Location" },
+  { phrase: "location", header: "Requirement Location" },
+  { phrase: "offshore branch", header: "Rmg Offshore Branch" },
+  { phrase: "rmg branch", header: "Rmg Offshore Branch" },
+  { phrase: "requirement branch", header: "Requirement Branch" },
+  { phrase: "branch", header: "Requirement Branch" },
+  { phrase: "project du", header: "Project Du" },
+  { phrase: "du name", header: "Du Name" },
+  { phrase: "du", header: "Du Name" },
+  { phrase: "required designation", header: "Required Designation" },
+  { phrase: "designation", header: "Required Designation" },
+  { phrase: "role", header: "Role" },
+  { phrase: "roles", header: "Role" },
+  { phrase: "requirement status", header: "Requirement Status" },
+  { phrase: "external sub status", header: "Requirement external sub status" },
+  { phrase: "sub status", header: "Requirement sub status" },
+  { phrase: "status", header: "Requirement Status" },
+  { phrase: "onsite offshore", header: "Onsite/ Offshore" },
+  { phrase: "work mode", header: "Onsite/ Offshore" },
+  { phrase: "project type", header: "Project Type" },
+  { phrase: "opportunity name", header: "Opportunity Name" },
+  { phrase: "opportunity", header: "Opportunity Name" },
+  { phrase: "staffing reason", header: "Staffing Reason" },
+  { phrase: "person type", header: "Person Type" },
+  { phrase: "competency type", header: "Competency Type" },
+  { phrase: "sub categorization", header: "Sub Categorization" },
+  { phrase: "categorization", header: "Categorization" },
+  { phrase: "quarter", header: "QTR" },
+  { phrase: "qtr", header: "QTR" },
+  { phrase: "month", header: "Month" },
+];
+
+const GENERIC = new Set([
+  "open", "rgs", "requirement", "requirements", "position", "positions", "opening", "openings", "headcount", "seat", "seats",
+  "of", "the", "a", "an", "by", "for", "from", "how", "many", "much", "count", "number", "breakup", "breakups", "break",
+  "wise", "split", "distribution", "group", "grouped", "show", "give", "what", "which", "all", "sheet", "column", "columns",
+  "where", "with", "in", "on", "and", "or", "to", "me", "is", "are", "has", "have", "their", "per", "each", "across",
+  "between", "vs", "versus", "total", "list", "top", "demand", "into", "about", "please", "can", "you", "tell", "get",
+  "overview", "summary", "dashboard", "everything", "anything", "book", "loaded", "talent", "pool", "people", "available",
+  "exact", "fit", "wise", "up", "ups", "there", "any", "some", "other", "than", "not", "who", "whom", "whose",
+]);
+
+const WEAK = new Set(["name", "names", "details", "dtls", "flag", "date", "id", "ids", "number", "no", "code", "new", "old", "info", "information", "text", "proficiency"]);
+
+const VALUE_SKIP = new Set([
+  ...GENERIC, ...WEAK, "account", "accounts", "customer", "customers", "client", "clients", "skill", "skills",
+  "competency", "competencies",
+]);
+
+const PREFER = [
+  "Customer Name", "Group Customer Name", "Onsite/ Offshore", "Requirement Country", "Client Geography",
+  "Requirement Geography", "Requirement City", "Requirement Location", "Horizontal BG / Cluster",
+  "Requirement BG / Cluster", "Requirement Parent Iou", "Horizontal Parent Iou", "Du Name", "Role",
+  "Requirement Status", "Project Type", "Opportunity Name", "Requirement Category", "Categorization",
+];
+
+export type SheetCell = { column: string; value: string; count: number };
+
+export type ColumnPlan = {
+  header: string;
+  skill: boolean;
+  mode: "breakup" | "count";
+  phrase?: string;
+  label?: string;
+  filter?: { header: string; phrase: string; label: string };
+};
+
+type Hit = { header: string; skill: boolean; score: number };
+
+function wordsOf(s: string): string[] {
+  return headerKey(s).split(" ").filter(Boolean);
+}
+
+function hasPhrase(questionKey: string, phrase: string): boolean {
+  const p = headerKey(phrase);
+  if (!p) return false;
+  return ` ${questionKey} `.includes(` ${p} `);
+}
+
+function strongTokens(s: string): string[] {
+  return wordsOf(s).filter((w) => !GENERIC.has(w) && !WEAK.has(w) && (w.length >= 3 || w === "bg" || w === "du"));
+}
+
+function isFreeText(header: string): boolean {
+  return /competenc|microskill|responsib|additional information|certification|comment|remark|evaluat|proficiency/i.test(header);
+}
+
+export function isBreakupQuestion(q: string): boolean {
+  const s = headerKey(q);
+  return /\b(break\s*ups?|breakups?|wise|split|distribution|grouped by|group by|across|per)\b/.test(s) || /\bby\b/.test(s);
+}
+
+function isCountQuestion(q: string): boolean {
+  return /\b(how many|how much|count|number of)\b/.test(headerKey(q));
+}
+
+function resolveHeader(wanted: string, headers: string[], skill = false): { header: string; skill: boolean } | null {
+  if (skill || wanted === SKILL) return { header: SKILL, skill: true };
+  const key = headerKey(wanted);
+  const exact = headers.find((h) => headerKey(h) === key);
+  if (exact) return { header: exact, skill: false };
+  const want = new Set(strongTokens(wanted));
+  if (!want.size) return null;
+  const found = headers.find((h) => {
+    const tokens = strongTokens(h);
+    return tokens.length === want.size && tokens.every((t) => want.has(t));
+  });
+  return found ? { header: found, skill: false } : null;
+}
+
+function matchColumns(question: string, headers: string[]): Hit[] {
+  const key = headerKey(question);
+  const hits: Hit[] = [];
+  for (const header of headers) {
+    if (hasPhrase(key, header)) hits.push({ header, skill: false, score: 1000 + headerKey(header).length });
+  }
+  const aliasHits: { phrase: string; hit: Hit }[] = [];
+  for (const alias of ALIASES) {
+    if (!hasPhrase(key, alias.phrase)) continue;
+    const resolved = resolveHeader(alias.header, headers, alias.skill);
+    if (!resolved) continue;
+    aliasHits.push({
+      phrase: alias.phrase,
+      hit: { header: resolved.header, skill: resolved.skill, score: 800 + headerKey(alias.phrase).length },
+    });
+  }
+  const keptAlias = aliasHits
+    .sort((a, b) => wordsOf(b.phrase).length - wordsOf(a.phrase).length || b.phrase.length - a.phrase.length)
+    .filter((item, _, arr) => {
+      const words = new Set(wordsOf(item.phrase));
+      return !arr.some((other) => {
+        if (other.phrase === item.phrase || wordsOf(other.phrase).length <= words.size) return false;
+        const longer = new Set(wordsOf(other.phrase));
+        return [...words].every((w) => longer.has(w));
+      });
+    });
+  hits.push(...keptAlias.map((item) => item.hit));
+
+  const qTokens = new Set(strongTokens(question));
+  for (const header of headers) {
+    const tokens = strongTokens(header);
+    if (!tokens.length || !tokens.every((t) => qTokens.has(t))) continue;
+    hits.push({ header, skill: false, score: 100 * tokens.length });
+  }
+
+  const best = new Map<string, Hit>();
+  for (const hit of hits) {
+    const prev = best.get(hit.header);
+    if (!prev || hit.score > prev.score) best.set(hit.header, hit);
+  }
+  const all = [...best.values()].sort((a, b) => b.score - a.score || a.header.localeCompare(b.header));
+  const high = all.filter((h) => h.score >= 800);
+  if (high.length) return high.slice(0, 3);
+  if (!all.length) return [];
+  return all.filter((h) => h.score === all[0].score).slice(0, 2);
+}
+
+export function cellMatches(cell: string, phrase: string): boolean {
+  const c = headerKey(cell);
+  const p = headerKey(phrase);
+  if (!c || !p || p.length < 3) return false;
+  if (c === p) return true;
+  return ` ${c} `.includes(` ${p} `);
+}
+
+function leftoverPhrases(question: string, used: string[]): string[] {
+  let key = headerKey(question);
+  const scrub = [...used].sort((a, b) => headerKey(b).length - headerKey(a).length);
+  for (const phrase of scrub) {
+    const p = headerKey(phrase);
+    if (p) key = key.replace(p, " ");
+  }
+  const words = key.split(" ").filter((w) => w.length >= 3 && !GENERIC.has(w) && !VALUE_SKIP.has(w) && !WEAK.has(w));
+  if (!words.length) return [];
+  const phrases: string[] = [];
+  const max = Math.min(4, words.length);
+  for (let n = max; n >= 1; n--) {
+    for (let i = 0; i + n <= words.length; i++) phrases.push(words.slice(i, i + n).join(" "));
+  }
+  return [...new Set(phrases)];
+}
+
+function matchedPhrases(question: string, cols: Hit[]): string[] {
+  const key = headerKey(question);
+  const phrases = cols.map((c) => c.header);
+  for (const alias of ALIASES) if (hasPhrase(key, alias.phrase)) phrases.push(alias.phrase);
+  return phrases;
+}
+
+function findValue(question: string, cells: SheetCell[], avoid: string[], used: string[]): { header: string; phrase: string; label: string } | null {
+  const avoidKey = new Set(avoid.map(headerKey));
+  for (const phrase of leftoverPhrases(question, used)) {
+    const hits = cells.filter((cell) => !avoidKey.has(headerKey(cell.column)) && !isFreeText(cell.column) && cellMatches(cell.value, phrase));
+    if (!hits.length) continue;
+    const exact = hits.filter((cell) => headerKey(cell.value) === headerKey(phrase));
+    const pool = exact.length ? exact : hits;
+    const totals = new Map<string, number>();
+    for (const hit of pool) totals.set(hit.column, (totals.get(hit.column) ?? 0) + hit.count);
+    const ranked = [...totals.entries()].sort((a, b) => {
+      const ap = PREFER.findIndex((h) => headerKey(h) === headerKey(a[0]));
+      const bp = PREFER.findIndex((h) => headerKey(h) === headerKey(b[0]));
+      return (ap === -1 ? 99 : ap) - (bp === -1 ? 99 : bp) || b[1] - a[1];
+    });
+    const header = ranked[0][0];
+    const labels = [...new Set(pool.filter((cell) => headerKey(cell.column) === headerKey(header)).map((cell) => cell.value))];
+    return { header, phrase, label: labels.length === 1 ? labels[0] : phrase };
+  }
+  return null;
+}
+
+/** Null when the question is not about a sheet column. */
+export function planColumnQuery(question: string, headers: string[], cells: SheetCell[] = []): ColumnPlan[] | null {
+  const cols = matchColumns(question, headers);
+  const breakup = isBreakupQuestion(question);
+  const counting = isCountQuestion(question);
+  if (!cols.length && !counting && !breakup) return null;
+
+  const used = matchedPhrases(question, cols);
+  const value = findValue(question, cells, [], used);
+
+  if (cols.length && breakup) {
+    return cols.map((col) => ({
+      header: col.header,
+      skill: col.skill,
+      mode: value && !col.skill && headerKey(value.header) === headerKey(col.header) ? "count" : "breakup",
+      phrase: value?.phrase,
+      label: value?.label,
+      filter: value && headerKey(value.header) !== headerKey(col.header) ? value : undefined,
+    }));
+  }
+
+  if (cols.length === 1 && counting && value && headerKey(value.header) === headerKey(cols[0].header)) {
+    return [{ header: cols[0].header, skill: false, mode: "count", phrase: value.phrase, label: value.label }];
+  }
+
+  if (cols.length && counting) {
+    return cols.map((col) => ({
+      header: col.header,
+      skill: col.skill,
+      mode: "breakup" as const,
+      filter: value && headerKey(value.header) !== headerKey(col.header) ? value : undefined,
+    }));
+  }
+
+  if (!cols.length && counting && value) {
+    return [{ header: value.header, skill: false, mode: "count", phrase: value.phrase, label: value.label }];
+  }
+
+  if (cols.length && (breakup || cols.some((c) => c.score >= 800) || hasFullHeader(question, cols))) {
+    return cols.map((col) => ({ header: col.header, skill: col.skill, mode: "breakup" as const }));
+  }
+
+  return null;
+}
+
+function hasFullHeader(question: string, cols: Hit[]): boolean {
+  const key = headerKey(question);
+  return cols.some((c) => !c.skill && hasPhrase(key, c.header));
+}
+
+export function buildSheetCells(records: Record<string, string>[]): SheetCell[] {
+  const tally = new Map<string, SheetCell>();
+  for (const record of records) {
+    for (const [column, value] of Object.entries(record)) {
+      if (isFreeText(column) || value.length > 60 || value.split(/\s+/).length > 8) continue;
+      const key = `${headerKey(column)}\0${headerKey(value)}`;
+      const cur = tally.get(key);
+      if (cur) cur.count += 1;
+      else tally.set(key, { column, value, count: 1 });
+    }
+  }
+  return [...tally.values()];
+}
+
+export function columnValue(record: Record<string, string>, header: string): string {
+  if (record[header]) return record[header];
+  const want = headerKey(header);
+  const key = Object.keys(record).find((k) => headerKey(k) === want);
+  return key ? record[key] : "";
+}

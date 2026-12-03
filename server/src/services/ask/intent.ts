@@ -31,13 +31,15 @@ const ACCOUNT_STOP = new Set([
   "open", "rgs", "requirement", "requirements", "demand", "demands", "opening", "openings",
   "the", "a", "an", "all", "me", "us", "them", "offshore", "onsite", "remote",
   "skill", "skills", "people", "pool", "status", "proposed", "available",
+  "breakup", "breakups", "break", "wise", "split", "distribution", "position", "positions",
 ]);
 
 /** Customer named after from / for / account, e.g. "open requirements from Humana". */
 export function extractAccountPhrase(q: string): string | null {
   const m = /\b(?:from|for|at|under|of|account|customer|client)\s+([A-Za-z][A-Za-z0-9&.\-]*(?:\s+[A-Za-z0-9&.\-]+){0,4})/i.exec(q);
   if (!m) return null;
-  const cut = m[1].replace(/\s+(open|rgs|requirements?|demands?|openings?|has|have|with|in|on|and|that|which)\b.*$/i, "").trim();
+  const cut = m[1].replace(/\s+(open|rgs|requirements?|demands?|openings?|has|have|with|in|on|and|that|which|breakups?|wise|split|distribution|positions?)\b.*$/i, "").trim();
+  if (ACCOUNT_STOP.has(cut.split(/\s+/)[0]?.toLowerCase() ?? "")) return null;
   const words = cut.split(/\s+/).filter((w) => w && !ACCOUNT_STOP.has(w.toLowerCase()));
   const phrase = words.join(" ");
   if (phrase.length < 3 || ACCOUNT_STOP.has(phrase.toLowerCase())) return null;

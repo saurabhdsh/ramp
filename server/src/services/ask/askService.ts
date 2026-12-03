@@ -8,6 +8,7 @@ import { askUsesOpenAI, getMatchConfig } from "../settings/index.js";
 import { complete, extractJson, providerLabel } from "../ai/provider.js";
 import { matchRequirement, type MatchOutcome, type RequirementInput } from "../matching/engine.js";
 import { ACTIVE_RGS_STATUSES, liveMatch, loadPool, matchesForProfile } from "../matching/service.js";
+import { buildSheetCells, cellMatches, columnValue, isBreakupQuestion, OPEN_RGS_HEADERS, planColumnQuery, type ColumnPlan } from "./columns.js";
 import { bestAccountName, extractAccountPhrase, parseIntentRules, type Intent } from "./intent.js";
 
 export type ProfileCard = {
@@ -216,6 +217,102 @@ async function applyNamedAccount(question: string, intent: Intent): Promise<Inte
   return { ...intent, kind: "LIST_RGS", account };
 }
 
+function sheetRecord(raw: unknown, account: string | null, workMode: string | null): Record<string, string> {
+  const source = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const record: Record<string, string> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (value == null || value === "") continue;
+    const text = String(value).replace(/\s+/g, " ").trim();
+    if (text) record[key] = text;
+  }
+  if (account && !columnValue(record, "Customer Name")) record["Customer Name"] = account;
+  if (workMode && !columnValue(record, "Onsite/ Offshore")) record["Onsite/ Offshore"] = workMode;
+  return record;
+}
+
+function pretty(value: string): string {
+  return /[A-Z]/.test(value) ? value : value.replace(/\b[a-z]/g, (c) => c.toUpperCase());
+}
+
+async function answerSheetQuestion(question: string): Promise<{ answer: string; blocks: AskResponse["blocks"] } | null> {
+  const reqs = await prisma.requirement.findMany({
+    where: { status: { in: [...ACTIVE_RGS_STATUSES] } },
+    select: { id: true, raw: true, account: true, workMode: true },
+  });
+  const records = reqs.map((row) => ({ id: row.id, record: sheetRecord(row.raw, row.account, row.workMode) }));
+  const headers = [...new Set([...OPEN_RGS_HEADERS, ...records.flatMap((row) => Object.keys(row.record))])];
+  const plans = planColumnQuery(question, headers, buildSheetCells(records.map((row) => row.record)));
+  if (!plans?.length) return null;
+
+  const blocks: AskResponse["blocks"] = [];
+  const parts: string[] = [];
+  for (const plan of plans) parts.push(await describeColumn(plan, records, blocks));
+  if (/\b(positions?|headcount|seats?)\b/i.test(question)) {
+    parts.push("Each number is an open RGS, one row on the sheet, not opportunity headcount.");
+  }
+  return { answer: parts.filter(Boolean).join(" "), blocks };
+}
+
+async function describeColumn(
+  plan: ColumnPlan,
+  records: { id: string; record: Record<string, string> }[],
+  blocks: AskResponse["blocks"],
+): Promise<string> {
+  const rows = records.filter((row) => !plan.filter || cellMatches(columnValue(row.record, plan.filter.header), plan.filter.phrase));
+  const where = plan.filter ? ` where ${pretty(plan.filter.label)} is in ${plan.filter.header}` : "";
+  if (plan.skill && plan.mode === "breakup") {
+    if (!rows.length) {
+      blocks.push({ type: "stats", title: "Open RGS by skill", items: [{ label: "Open RGS", value: 0 }] });
+      return `0 open RGS${where}.`;
+    }
+    const grouped = await prisma.requirementSkill.groupBy({
+      by: ["skillId"],
+      where: { importance: "MANDATORY", requirementId: { in: rows.map((row) => row.id) } },
+      _count: { _all: true },
+    });
+    const names = await prisma.skill.findMany({
+      where: { id: { in: grouped.map((row) => row.skillId) } },
+      select: { id: true, name: true },
+    });
+    const nameOf = new Map(names.map((row) => [row.id, row.name]));
+    const skills = grouped
+      .map((row) => ({ name: nameOf.get(row.skillId) ?? "Skill", count: row._count._all }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    const shown = skills.slice(0, 20);
+    blocks.push({
+      type: "stats",
+      title: `Open RGS by skill${where}`,
+      items: shown.length ? shown.map((row) => ({ label: row.name, value: row.count })) : [{ label: "Open RGS", value: rows.length }],
+    });
+    const listed = shown.slice(0, 8).map((row) => `${row.name} ${row.count}`).join(", ");
+    return `${rows.length} open RGS${where}. An RGS is counted once under each mandatory skill${listed ? `: ${listed}` : ""}.`;
+  }
+
+  if (plan.mode === "count" && plan.phrase) {
+    const n = records.filter((row) => cellMatches(columnValue(row.record, plan.header), plan.phrase!)).length;
+    const label = pretty(plan.label || plan.phrase);
+    blocks.push({ type: "stats", title: plan.header, items: [{ label, value: n }] });
+    return `${label} has ${n} open RGS in ${plan.header}.`;
+  }
+
+  const buckets = new Map<string, number>();
+  for (const row of rows) {
+    const value = columnValue(row.record, plan.header).trim();
+    const label = value ? (value.length > 60 ? `${value.slice(0, 57)}...` : value) : "(blank)";
+    buckets.set(label, (buckets.get(label) ?? 0) + 1);
+  }
+  const sorted = [...buckets.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const shown = sorted.slice(0, 20);
+  blocks.push({
+    type: "stats",
+    title: `Open RGS by ${plan.header}`,
+    items: shown.length ? shown.map(([label, value]) => ({ label, value })) : [{ label: "Open RGS", value: 0 }],
+  });
+  const listed = shown.slice(0, 8).map(([label, value]) => `${label} ${value}`).join(", ");
+  const more = sorted.length > shown.length ? ` Top ${shown.length} of ${sorted.length} values.` : "";
+  return `${rows.length} open RGS by ${plan.header}${where}${listed ? `: ${listed}.` : "."}${more}`;
+}
+
 export async function ask(question: string, userId?: string): Promise<AskResponse> {
   const t0 = Date.now();
   const index = await getSkillIndex();
@@ -236,10 +333,18 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
     intent = refined.intent;
     usedModel = refined.called;
   }
-  intent = await applyNamedAccount(question, intent);
-
   const blocks: AskResponse["blocks"] = [];
   let answer = "";
+  const blocked = intent.kind === "MATCH_RGS" || intent.kind === "RGS_STATUS" || intent.kind === "PROFILE_FIT" || intent.kind === "GAP_RGS" || intent.kind === "POOL";
+  const namedPeople = intent.kind === "SEARCH_PROFILES" || intent.kind === "SKILL_SUPPLY";
+  const canUseColumns = !intent.rgsIds.length && !intent.employeeIds.length && !blocked && (!namedPeople || isBreakupQuestion(question));
+  const sheet = canUseColumns ? await answerSheetQuestion(question) : null;
+
+  if (sheet) {
+    answer = sheet.answer;
+    blocks.push(...sheet.blocks);
+  } else {
+  intent = await applyNamedAccount(question, intent);
 
   switch (intent.kind) {
     case "MATCH_RGS":
@@ -471,6 +576,7 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
       answer = `There are ${open} open RGS (${offshore} offshore, ${onsite} onsite). The talent pool has ${pool} people, ${bench} of them available. ${exactRgs} open RGS have at least one exact fit.`;
       if (listed) answer += ` Each open RGS is counted once under a mandatory skill. Most often: ${listed}.`;
     }
+  }
   }
 
   if (usedModel && answer) {
