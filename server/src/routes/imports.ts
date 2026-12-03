@@ -1,0 +1,95 @@
+import { Router } from "express";
+import multer from "multer";
+import { z } from "zod";
+import { env } from "../config/env.js";
+import { h } from "../lib/http.js";
+import { prisma } from "../lib/prisma.js";
+import { audit } from "../lib/audit.js";
+import { badRequest, notFound } from "../lib/errors.js";
+import { requirePermission } from "../middleware/auth.js";
+import { commitImport, previewImport } from "../services/ingest/importer.js";
+import { templateWorkbook } from "../services/export/excel.js";
+
+export const importsRouter = Router();
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: env.UPLOAD_MAX_MB * 1024 * 1024, files: 1 } });
+const kindSchema = z.enum(["RGS", "POOL"]);
+
+importsRouter.post(
+  "/preview",
+  requirePermission("import:write"),
+  upload.single("file"),
+  h(async (req, res) => {
+    if (!req.file) throw badRequest("Attach a file");
+    const kind = kindSchema.parse(req.body.kind);
+    res.json(await previewImport(kind, req.file.buffer, req.file.originalname, req.body.sheetName || undefined));
+  }),
+);
+
+importsRouter.post(
+  "/commit",
+  requirePermission("import:write"),
+  upload.single("file"),
+  h(async (req, res) => {
+    if (!req.file) throw badRequest("Attach a file");
+    const kind = kindSchema.parse(req.body.kind);
+    let mapping: Record<string, number | null> | undefined;
+    if (req.body.mapping) {
+      try {
+        mapping = JSON.parse(req.body.mapping);
+      } catch {
+        throw badRequest("mapping must be JSON");
+      }
+    }
+    const result = await commitImport({
+      kind,
+      buffer: req.file.buffer,
+      fileName: req.file.originalname,
+      sheetName: req.body.sheetName || undefined,
+      mapping,
+      replaceMode: req.body.replaceMode === "true",
+      actorId: req.user!.id,
+    });
+    await audit(req.user!.id, "import.commit", "ImportBatch", result.batch.id, {
+      kind,
+      file: req.file.originalname,
+      inserted: result.batch.inserted,
+      updated: result.batch.updated,
+      failed: result.batch.failed,
+    });
+    res.status(201).json(result);
+  }),
+);
+
+importsRouter.get(
+  "/",
+  requirePermission("import:write", "audit:read"),
+  h(async (_req, res) => {
+    const rows = await prisma.importBatch.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 100,
+      select: { id: true, kind: true, fileName: true, sheetName: true, status: true, totalRows: true, inserted: true, updated: true, failed: true, newSkills: true, createdAt: true, finishedAt: true, createdBy: { select: { name: true } } },
+    });
+    res.json(rows);
+  }),
+);
+
+importsRouter.get(
+  "/template/:kind",
+  h(async (req, res) => {
+    const kind = kindSchema.parse(req.params.kind);
+    const buf = await templateWorkbook(kind);
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader("Content-Disposition", `attachment; filename="RAMP_${kind === "RGS" ? "RGS" : "Talent_Pool"}_template.xlsx"`);
+    res.send(Buffer.from(buf as ArrayBuffer));
+  }),
+);
+
+importsRouter.get(
+  "/:id",
+  requirePermission("import:write", "audit:read"),
+  h(async (req, res) => {
+    const row = await prisma.importBatch.findUnique({ where: { id: req.params.id }, include: { createdBy: { select: { name: true } } } });
+    if (!row) throw notFound();
+    res.json(row);
+  }),
+);

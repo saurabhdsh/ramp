@@ -1,0 +1,108 @@
+import { describe, expect, it } from "vitest";
+import { SkillIndex } from "../skills/normalizer.js";
+import { DEFAULT_CONFIG, matchProfile, matchRequirement, scoreExperience, scoreGrade, scoreLocation, scoreAvailability, type ProfileInput, type RequirementInput } from "./engine.js";
+
+const skills = [
+  { id: "java", name: "Java", parentId: null, category: "Language", aliases: ["core java"] },
+  { id: "spring", name: "Spring Framework", parentId: "java", category: "Framework", aliases: ["spring"] },
+  { id: "boot", name: "Spring Boot", parentId: "spring", category: "Framework", aliases: ["springboot"] },
+  { id: "kafka", name: "Kafka", parentId: null, category: "Middleware", aliases: ["apache kafka"] },
+  { id: "rabbit", name: "RabbitMQ", parentId: null, category: "Middleware", aliases: [] },
+  { id: "aws", name: "AWS", parentId: null, category: "Cloud", aliases: [] },
+  { id: "lambda", name: "AWS Lambda", parentId: "aws", category: "Cloud", aliases: ["lambda"] },
+  { id: "k8s", name: "Kubernetes", parentId: null, category: "DevOps", aliases: ["k8s"] },
+];
+const index = new SkillIndex(skills, [{ fromId: "kafka", toId: "rabbit", weight: 0.5 }]);
+
+const req = (over: Partial<RequirementInput> = {}): RequirementInput => ({
+  id: "r1", rgsId: "4519001", title: "Java dev", location: "Pune", country: "India", workMode: null,
+  minExperience: 5, maxExperience: 8, grade: "C2", startDate: null,
+  skills: [
+    { skillId: "java", importance: "MANDATORY", minProficiency: null },
+    { skillId: "boot", importance: "MANDATORY", minProficiency: null },
+    { skillId: "kafka", importance: "MANDATORY", minProficiency: null },
+    { skillId: "aws", importance: "DESIRED", minProficiency: null },
+  ],
+  ...over,
+});
+
+const prof = (id: string, sk: [string, number][], over: Partial<ProfileInput> = {}): ProfileInput => ({
+  id, employeeId: id, name: id, grade: "C2", designation: null, totalExperience: 6, location: "Pune", country: "India",
+  status: "BENCH", availableFrom: null, isActive: true, experienceMax: null,
+  skills: new Map(sk.map(([s, p]) => [s, { proficiency: p, years: null, isPrimary: false }])),
+  engagements: [], ...over,
+});
+
+describe("skill parsing", () => {
+  it("splits messy cells and reads annotations", () => {
+    const parsed = index.split("Core Java (5 yrs), SpringBoot / K8s; Apache Kafka - Expert");
+    expect(parsed.map((p) => index.resolve(p.token))).toEqual(["java", "boot", "k8s", "kafka"]);
+    expect(parsed[0].years).toBe(5);
+    expect(parsed[3].proficiency).toBe(5);
+  });
+  it("scans prose without false positives on short aliases", () => {
+    expect(index.scanText("Must know Spring Boot and Apache Kafka, lambda is optional")).toEqual(expect.arrayContaining(["boot", "kafka"]));
+    expect(index.scanText("Must know Spring Boot")).not.toContain("spring");
+  });
+});
+
+describe("matching", () => {
+  it("ranks an exact profile above a transferable one", () => {
+    const exact = prof("A", [["java", 4], ["boot", 4], ["kafka", 3], ["aws", 3]]);
+    const related = prof("B", [["java", 4], ["boot", 4], ["rabbit", 4]]);
+    const out = matchRequirement(req(), [related, exact], index, DEFAULT_CONFIG);
+    expect(out[0].profileId).toBe("A");
+    expect(out[0].tier).toBe("EXACT");
+    expect(out[1].partial[0]).toContain("Kafka (via RabbitMQ)");
+    expect(out[1].tier).not.toBe("EXACT");
+  });
+  it("credits a specialisation for the parent skill", () => {
+    const p = prof("C", [["java", 4], ["boot", 4], ["kafka", 4], ["lambda", 4]]);
+    const m = matchProfile(req(), p, index, DEFAULT_CONFIG)!;
+    expect(m.skills.find((s) => s.skillId === "aws")?.kind).toBe("specialization");
+  });
+  it("excludes profiles below mandatory coverage and allocated people", () => {
+    expect(matchProfile(req(), prof("D", [["aws", 5]]), index, DEFAULT_CONFIG)).toBeNull();
+    expect(matchProfile(req(), prof("E", [["java", 4], ["boot", 4], ["kafka", 4]], { status: "ALLOCATED" }), index, DEFAULT_CONFIG)).toBeNull();
+  });
+  it("never returns someone selected for another RGS", () => {
+    const p = prof("F", [["java", 4], ["boot", 4], ["kafka", 4]], { engagements: [{ requirementId: "r2", rgsId: "X", stage: "SELECTED" }] });
+    expect(matchProfile(req(), p, index, DEFAULT_CONFIG)).toBeNull();
+  });
+  it("demotes a profile proposed elsewhere out of EXACT", () => {
+    const p = prof("G", [["java", 4], ["boot", 4], ["kafka", 4], ["aws", 4]], { engagements: [{ requirementId: "r2", rgsId: "4519002", stage: "PROPOSED" }] });
+    const m = matchProfile(req(), p, index, DEFAULT_CONFIG)!;
+    expect(m.tier).not.toBe("EXACT");
+    expect(m.flags[0]).toContain("4519002");
+  });
+});
+
+describe("component scorers", () => {
+  it("experience", () => {
+    expect(scoreExperience(6, 5, 8)?.score).toBe(1);
+    expect(scoreExperience(3, 5, 8)?.score).toBe(0.5);
+    expect(scoreExperience(null, null, null)).toBeNull();
+    // "8-10 Yrs" still overlaps an RGS that asks for 9–12
+    expect(scoreExperience(8, 9, 12, 10)?.score).toBe(1);
+    expect(scoreExperience(8, 11, 14, 10)?.score).toBe(0.75);
+  });
+  it("grade ladder", () => {
+    expect(scoreGrade("C2", "C2/C3A", DEFAULT_CONFIG.gradeLadder)?.score).toBe(1);
+    expect(scoreGrade("C1", "C2", DEFAULT_CONFIG.gradeLadder)?.score).toBe(0.6);
+  });
+  it("location aliases and clusters", () => {
+    expect(scoreLocation("Bangalore", null, "Bengaluru", null, null)?.score).toBe(1);
+    expect(scoreLocation("Noida", "India", "Gurgaon", "India", null)?.score).toBe(0.8);
+    expect(scoreLocation("Pune", "India", "Any TCS Location", null, null)?.score).toBe(1);
+    expect(scoreLocation("Pune", "India", "Chennai", "India", null)?.score).toBe(0.55);
+    // Customer country must not pull in people from another country when the branch city is known.
+    expect(scoreLocation("Hyderabad", "India", "CHENNAI", "United States", "Offshore")?.score).toBe(0.55);
+    expect(scoreLocation("Chennai", "India", "TCS - Chennai", "United States", "Offshore")?.score).toBe(1);
+    expect(scoreLocation("Dallas", "USA", "CHENNAI", "United States", "Offshore")?.score).toBe(0.2);
+  });
+  it("availability window", () => {
+    const start = new Date("2027-01-10");
+    expect(scoreAvailability("RELEASING", new Date("2027-01-05"), start, DEFAULT_CONFIG).score).toBe(1);
+    expect(scoreAvailability("ALLOCATED", new Date("2027-06-01"), start, DEFAULT_CONFIG).exclude).toBeTruthy();
+  });
+});

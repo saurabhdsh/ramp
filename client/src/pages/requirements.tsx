@@ -1,0 +1,757 @@
+import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronDown, ChevronRight, Download, RefreshCw, SlidersHorizontal, Sparkles } from "lucide-react";
+import { api, downloadFile, qs } from "../lib/api";
+import type { MatchItem, Stage, Tier } from "../lib/types";
+import { useAuth } from "../stores/auth";
+import {
+  AvailabilityBadge, Avatar, Button, Card, EmptyState, ErrorState, MetricCard, PageHeader, Pager, PriorityBadge, RgsStatusBadge, ScoreBar,
+  Skeleton, SkillChip, StageBadge, TierBadge, Toggle, fmtDate, inputClass, selectClass, td, th,
+} from "../components/ui";
+
+/* ── List ─────────────────────────────────────────────────────────── */
+
+type RgsRow = {
+  id: string; rgsId: string; title: string; account: string | null; location: string | null; experience: string; grade: string | null;
+  positions: number; filled: number; startDate: string | null; priority: string; status: string; mandatory: string[]; desired: string[];
+  exact: number; strong: number; partial: number; bestScore: number | null; pipeline: number;
+};
+
+export function RequirementsPage() {
+  const [params, setParams] = useSearchParams();
+  const nav = useNavigate();
+  const [q, setQ] = useState(params.get("q") ?? "");
+  const status = params.get("status") ?? "ACTIVE";
+  const priority = params.get("priority") ?? "";
+  const coverage = params.get("coverage") ?? "";
+  const page = Number(params.get("page") ?? 1);
+  const set = (k: string, v: string) => {
+    const next = new URLSearchParams(params);
+    if (v) next.set(k, v);
+    else next.delete(k);
+    if (k !== "page") next.delete("page");
+    setParams(next, { replace: true });
+  };
+  const list = useQuery({
+    queryKey: ["requirements", status, priority, coverage, page, params.get("q")],
+    queryFn: () => api<{ total: number; page: number; pageSize: number; items: RgsRow[] }>(`/api/requirements?${qs({ status, priority, coverage, page, q: params.get("q") ?? "" })}`),
+  });
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Demand"
+        title="Requirements (RGS)"
+        subtitle="Every open RGS, and how many people in the talent pool can be mapped to it. Open one to see who they are."
+        actions={
+          <Link to="/imports">
+            <Button>Import RGS sheet</Button>
+          </Link>
+        }
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            set("q", q);
+          }}
+          className="w-80"
+        >
+          <input className={inputClass} placeholder="Search RGS ID, role, account, skill…" value={q} onChange={(e) => setQ(e.target.value)} />
+        </form>
+        <select className={selectClass + " w-40"} value={status} onChange={(e) => set("status", e.target.value)}>
+          <option value="ACTIVE">Active</option>
+          <option value="ALL">All statuses</option>
+          {["OPEN", "SOURCING", "PROPOSED", "ON_HOLD", "FULFILLED", "CANCELLED"].map((s) => (
+            <option key={s} value={s}>
+              {s.replace("_", " ").toLowerCase()}
+            </option>
+          ))}
+        </select>
+        <select className={selectClass + " w-32"} value={priority} onChange={(e) => set("priority", e.target.value)}>
+          <option value="">Any priority</option>
+          <option>P1</option>
+          <option>P2</option>
+          <option>P3</option>
+        </select>
+        <select className={selectClass + " w-52"} value={coverage} onChange={(e) => set("coverage", e.target.value)}>
+          <option value="">Any coverage</option>
+          <option value="EXACT">Has an exact match</option>
+          <option value="NO_EXACT">No exact match</option>
+          <option value="NONE">No fit at all</option>
+        </select>
+      </div>
+
+      {list.isLoading ? (
+        <Skeleton className="h-96" />
+      ) : list.error ? (
+        <ErrorState error={list.error} />
+      ) : !list.data!.items.length ? (
+        <EmptyState title="No RGS here" body="Import an RGS sheet, or loosen the filters." action={<Link to="/imports"><Button>Import</Button></Link>} />
+      ) : (
+        <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-white">
+          <table className="w-full">
+            <thead className="border-b border-[var(--line)] bg-[var(--bg-raised)]">
+              <tr>
+                <th className={th}>RGS</th>
+                <th className={th}>Role & skills</th>
+                <th className={th}>Location / exp</th>
+                <th className={th}>Need by</th>
+                <th className={th}>Open</th>
+                <th className={th}>Talent pool</th>
+                <th className={th}>Best</th>
+                <th className={th}>Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--line-soft)]">
+              {list.data!.items.map((r) => (
+                <tr key={r.id} className="table-row cursor-pointer" onClick={() => nav(`/requirements/${r.id}`)}>
+                  <td className={td}>
+                    <div className="flex items-center gap-2">
+                      <PriorityBadge priority={r.priority} />
+                      <Link to={`/requirements/${r.id}`} className="font-mono text-[13px] font-semibold text-[var(--accent)]" onClick={(e) => e.stopPropagation()}>
+                        {r.rgsId}
+                      </Link>
+                    </div>
+                    <div className="mt-1 text-[11px] text-[var(--ink-muted)]">{r.account}</div>
+                  </td>
+                  <td className={td}>
+                    <div className="font-medium">{r.title}</div>
+                    <div className="mt-1 flex max-w-[420px] flex-wrap gap-1">
+                      {r.mandatory.slice(0, 5).map((s) => (
+                        <SkillChip key={s} name={s} kind="mandatory" />
+                      ))}
+                      {r.desired.slice(0, 3).map((s) => (
+                        <SkillChip key={s} name={s} kind="desired" />
+                      ))}
+                    </div>
+                  </td>
+                  <td className={td}>
+                    <div>{r.location ?? "Any"}</div>
+                    <div className="text-[11px] text-[var(--ink-muted)]">
+                      {r.experience} · {r.grade ?? "any grade"}
+                    </div>
+                  </td>
+                  <td className={td + " whitespace-nowrap"}>{fmtDate(r.startDate)}</td>
+                  <td className={td + " tabular"}>
+                    {r.positions - r.filled}/{r.positions}
+                  </td>
+                  <td className={td}>
+                    <div className="tabular text-[15px] font-semibold">{r.exact + r.strong + r.partial}</div>
+                    <div className="text-[11px] text-[var(--ink-muted)]">can be mapped</div>
+                    <div className="mt-1 flex gap-1">
+                      <span className="chip bg-emerald-50 font-semibold text-emerald-700" title="Exact">{r.exact} exact</span>
+                      <span className="chip bg-[#e3f0fd] text-[#0058ae]" title="Strong">{r.strong} strong</span>
+                      <span className="chip bg-amber-50 text-amber-700" title="Partial">{r.partial} partial</span>
+                    </div>
+                  </td>
+                  <td className={td}>{r.bestScore !== null ? <span className="tabular font-semibold">{r.bestScore.toFixed(0)}</span> : <span className="text-[var(--ink-faint)]">—</span>}</td>
+                  <td className={td}>
+                    <RgsStatusBadge status={r.status} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="border-t border-[var(--line)] px-4 pb-3">
+            <Pager page={list.data!.page} pageSize={list.data!.pageSize} total={list.data!.total} onPage={(p) => set("page", String(p))} />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── Detail / match workbench ─────────────────────────────────────── */
+
+type RgsDetail = {
+  id: string; rgsId: string; title: string; account: string | null; project: string | null; businessUnit: string | null; location: string | null;
+  country: string | null; workMode: string | null; experience: string; grade: string | null; positions: number; filled: number; startDate: string | null;
+  priority: string; status: string; description: string | null; mandatorySkillsRaw: string | null; desiredSkillsRaw: string | null;
+  raw: Record<string, unknown> | null;
+  skills: { skillId: string; importance: "MANDATORY" | "DESIRED"; source: string; skill: { name: string } }[];
+  pipeline: { id: string; stage: Stage; notes: string | null; updatedAt: string; profile: { id: string; employeeId: string; name: string; grade: string | null }; owner: { name: string } | null }[];
+  importBatch: { fileName: string; createdAt: string } | null;
+};
+type Matches = { poolSize: number; mappable: number; counts: Record<Tier, number>; items: MatchItem[]; config: { weights: Record<string, number> } };
+
+/** Exact open-RGS columns that feed the three skill cards. */
+const SKILL_SHEET = {
+  primary: "Primary Competency Proficiency Details",
+  mandatory: "Microskill Proficiency Dtls",
+  desired: "Secondary Competency",
+} as const;
+
+function sheetCell(raw: Record<string, unknown> | null | undefined, key: string): string | null {
+  const v = raw?.[key];
+  if (v === null || v === undefined) return null;
+  const s = String(v).trim();
+  if (!s || /^(not available|n\/a|na|nil|none|tbd|-)$/i.test(s)) return null;
+  return s;
+}
+
+const KIND_LABEL: Record<string, string> = { exact: "held", specialization: "held (specialised)", parent: "broader skill", related: "transferable", missing: "missing" };
+const WEIGHT_LABEL: Record<string, string> = { mandatory: "Mandatory skills", desired: "Desired skills", experience: "Experience", grade: "Grade", location: "Location", availability: "Availability" };
+
+function SkillSourceCard({
+  title,
+  column,
+  sheet,
+  empty,
+  actions,
+  children,
+}: {
+  title: string;
+  column: string;
+  sheet: string | null;
+  empty: string;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <Card title={title} actions={actions}>
+      <div className="mb-3 text-[11px] font-medium text-[var(--ink-muted)]">{column}</div>
+      <p className="mb-3 text-[13px] leading-snug text-[var(--ink)]">{sheet ?? <span className="text-[var(--ink-faint)]">{empty}</span>}</p>
+      {children}
+    </Card>
+  );
+}
+
+function Breakdown({ m }: { m: MatchItem }) {
+  return (
+    <div className="grid gap-6 bg-[var(--bg-raised)] px-6 py-5 lg:grid-cols-2">
+      <div>
+        <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--ink-muted)]">Why this score</div>
+        <div className="space-y-2">
+          {m.components.map((c) => (
+            <div key={c.key} className="grid grid-cols-[120px_1fr_44px] items-center gap-3 text-[12px]">
+              <span className="text-[var(--ink-muted)]">
+                {c.label} <span className="text-[var(--ink-faint)]">×{c.weight}</span>
+              </span>
+              <div>
+                <div className="h-1.5 rounded-full bg-white">
+                  <div className="h-1.5 rounded-full" style={{ width: `${c.score * 100}%`, background: c.score >= 0.85 ? "var(--exact)" : c.score >= 0.5 ? "var(--partial)" : "#ef4444" }} />
+                </div>
+                <div className="mt-0.5 text-[11px] text-[var(--ink-muted)]">{c.detail}</div>
+              </div>
+              <span className="tabular text-right font-semibold">{Math.round(c.score * 100)}%</span>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div>
+        <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--ink-muted)]">Skill evidence</div>
+        <table className="w-full text-[12px]">
+          <tbody>
+            {m.skills.map((s) => (
+              <tr key={s.skillId} className="border-b border-[var(--line-soft)] last:border-0">
+                <td className="py-1.5 pr-2">
+                  <span className="font-medium">{s.name}</span>
+                  {s.importance === "MANDATORY" && <span className="ml-1 text-[10px] text-[var(--ink-faint)]">must</span>}
+                </td>
+                <td className="py-1.5 pr-2 text-[var(--ink-muted)]">
+                  {KIND_LABEL[s.kind]}
+                  {s.via && ` · via ${s.via}`}
+                </td>
+                <td className="py-1.5 pr-2 text-[var(--ink-muted)]">
+                  {s.proficiency ? `L${s.proficiency}` : ""}
+                  {s.years ? ` · ${s.years}y` : ""}
+                </td>
+                <td className="tabular py-1.5 text-right font-semibold" style={{ color: s.credit >= 0.85 ? "var(--exact)" : s.credit > 0 ? "var(--partial)" : "#dc2626" }}>
+                  {Math.round(s.credit * 100)}%
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {m.flags.length > 0 && (
+          <ul className="mt-3 space-y-1 text-[12px] text-amber-700">
+            {m.flags.map((f) => (
+              <li key={f}>⚑ {f}</li>
+            ))}
+          </ul>
+        )}
+        <div className="mt-3 text-[11px] text-[var(--ink-muted)]">
+          {m.profile.designation} · {m.profile.currentProject || "No current project"} · {m.profile.email}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function RequirementDetailPage() {
+  const { id } = useParams();
+  const qc = useQueryClient();
+  const { can } = useAuth();
+  const [includeAllocated, setIncludeAllocated] = useState(false);
+  const [includeStretch, setIncludeStretch] = useState(false);
+  const [tierFilter, setTierFilter] = useState<Tier | "ALL">("ALL");
+  const [open, setOpen] = useState<string | null>(null);
+  const [tuning, setTuning] = useState(false);
+  const [weights, setWeights] = useState<Record<string, number> | null>(null);
+  const [editSkills, setEditSkills] = useState(false);
+  const [mand, setMand] = useState("");
+  const [des, setDes] = useState("");
+  const [showJd, setShowJd] = useState(false);
+
+  const rgs = useQuery({ queryKey: ["rgs", id], queryFn: () => api<RgsDetail>(`/api/requirements/${id}`) });
+  const rid = rgs.data?.id;
+  const matches = useQuery({
+    queryKey: ["matches", rid, includeAllocated, includeStretch, weights],
+    queryFn: () =>
+      api<Matches>(`/api/requirements/${rid}/matches?${qs({ includeAllocated, includeStretch, limit: 60, weights: weights ? JSON.stringify(weights) : undefined })}`),
+    enabled: Boolean(rid),
+    placeholderData: (prev) => prev,
+  });
+  const explain = useMutation({
+    mutationFn: () => api<{ available: boolean; items: { employeeId: string; rationale: string }[]; recommendation: string | null }>(`/api/requirements/${rid}/explain`, { method: "POST" }),
+  });
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["rgs", id] });
+    qc.invalidateQueries({ queryKey: ["matches", rid] });
+    qc.invalidateQueries({ queryKey: ["requirements"] });
+    qc.invalidateQueries({ queryKey: ["dashboard"] });
+    qc.invalidateQueries({ queryKey: ["pipeline"] });
+  };
+  const addToPipeline = useMutation({
+    mutationFn: (b: { profileId: string; stage: Stage; score: number }) =>
+      api("/api/pipeline", { method: "POST", body: JSON.stringify({ requirementId: rid, ...b }) }),
+    onSuccess: refresh,
+  });
+  const moveStage = useMutation({
+    mutationFn: (b: { id: string; stage: Stage }) => api(`/api/pipeline/${b.id}`, { method: "PATCH", body: JSON.stringify({ stage: b.stage }) }),
+    onSuccess: refresh,
+  });
+  const patch = useMutation({
+    mutationFn: (body: Record<string, unknown>) => api(`/api/requirements/${rid}`, { method: "PATCH", body: JSON.stringify(body) }),
+    onSuccess: refresh,
+  });
+  const saveSkills = useMutation({
+    mutationFn: () => {
+      const toList = (s: string, importance: "MANDATORY" | "DESIRED") =>
+        s.split(/[,\n;]+/).map((x) => x.trim()).filter(Boolean).map((name) => ({ name, importance }));
+      return api(`/api/requirements/${rid}/skills`, { method: "PUT", body: JSON.stringify({ skills: [...toList(mand, "MANDATORY"), ...toList(des, "DESIRED")] }) });
+    },
+    onSuccess: () => {
+      setEditSkills(false);
+      refresh();
+    },
+  });
+
+  const items = useMemo(() => (matches.data?.items ?? []).filter((m) => tierFilter === "ALL" || m.tier === tierFilter), [matches.data, tierFilter]);
+  const rationale = useMemo(() => new Map((explain.data?.items ?? []).map((i) => [i.employeeId, i.rationale])), [explain.data]);
+
+  if (rgs.isLoading) return <Skeleton className="h-96" />;
+  if (rgs.error) return <ErrorState error={rgs.error} />;
+  const r = rgs.data!;
+  const mandatory = r.skills.filter((s) => s.importance === "MANDATORY");
+  const desired = r.skills.filter((s) => s.importance === "DESIRED");
+  const primaryText = sheetCell(r.raw, SKILL_SHEET.primary);
+  const mandatoryText = sheetCell(r.raw, SKILL_SHEET.mandatory) ?? r.mandatorySkillsRaw;
+  const desiredText = sheetCell(r.raw, SKILL_SHEET.desired) ?? r.desiredSkillsRaw;
+  const primaryChips = primaryText ? mandatory.filter((s) => primaryText.toLowerCase().includes(s.skill.name.toLowerCase())) : [];
+  const mandatoryChips = mandatory.filter((s) => !primaryChips.some((p) => p.skillId === s.skillId));
+  const counts = matches.data?.counts;
+  const open_ = r.positions - r.filled;
+  const effWeights = weights ?? matches.data?.config.weights ?? {};
+
+  return (
+    <div className="space-y-6">
+      <div className="text-[12px] text-[var(--ink-muted)]">
+        <Link to="/requirements" className="hover:text-[var(--ink)]">Requirements</Link> / RGS {r.rgsId}
+      </div>
+      <PageHeader
+        eyebrow={`RGS ${r.rgsId} · ${r.account ?? "—"}`}
+        title={r.title}
+        subtitle={
+          <span className="flex flex-wrap items-center gap-2">
+            <PriorityBadge priority={r.priority} />
+            <RgsStatusBadge status={r.status} />
+            <span>
+              {open_} of {r.positions} open · need by {fmtDate(r.startDate)} · {r.location ?? "Any location"} · {r.experience} · grade {r.grade ?? "any"}
+            </span>
+          </span>
+        }
+        actions={
+          <>
+            <Button
+              variant="ghost"
+              title="Recompute the stored top matches used by lists and the dashboard"
+              onClick={async () => {
+                await api(`/api/requirements/${rid}/rematch`, { method: "POST" });
+                refresh();
+              }}
+            >
+              <RefreshCw size={14} />
+            </Button>
+            <Button variant="ghost" onClick={() => downloadFile(`/api/requirements/${rid}/export?${qs({ includeAllocated })}`, `RGS_${r.rgsId}.xlsx`)}>
+              <Download size={14} /> Export shortlist
+            </Button>
+            {can("match:run") && (
+              <Button variant="soft" onClick={() => explain.mutate()} disabled={explain.isPending}>
+                <Sparkles size={14} /> {explain.isPending ? "Explaining…" : "AI rationale"}
+              </Button>
+            )}
+          </>
+        }
+      />
+
+      {matches.data && (
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <MetricCard
+            label="Can be mapped"
+            value={matches.data.mappable}
+            hint={`of ${matches.data.poolSize} in the talent pool`}
+            tone={matches.data.mappable >= open_ ? "good" : matches.data.mappable > 0 ? "warn" : "bad"}
+          />
+          <MetricCard label="Exact fit" value={counts?.EXACT ?? 0} hint="Every mandatory skill, experience and availability" tone="good" />
+          <MetricCard label="Strong fit" value={counts?.STRONG ?? 0} hint="Most mandatory skills, small gaps" />
+          <MetricCard
+            label="Open positions"
+            value={open_}
+            hint={matches.data.mappable >= open_ ? "The pool covers this RGS" : "Fewer mappable people than open positions"}
+            tone={matches.data.mappable >= open_ ? "good" : "bad"}
+          />
+        </div>
+      )}
+
+      {explain.data && !explain.data.available && (
+        <div className="rounded-xl border border-[var(--line)] bg-[var(--bg-raised)] p-3 text-[12px] text-[var(--ink-muted)]">
+          No AI provider is configured, so rationale is not available. Every score below is already fully explained by the matching engine.
+        </div>
+      )}
+      {explain.data?.recommendation && (
+        <div className="rise rounded-2xl border border-[#c3daf8] bg-[#f3f8fe] p-4 text-[13px]">
+          <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#0058ae]">
+            <Sparkles size={12} /> Recommendation
+          </div>
+          {explain.data.recommendation}
+        </div>
+      )}
+
+      <div className="grid items-start gap-4 lg:grid-cols-3">
+          <SkillSourceCard
+            title="Primary skill"
+            column={SKILL_SHEET.primary}
+            sheet={primaryText}
+            empty="No primary competency on the sheet"
+          >
+            <div className="flex flex-wrap gap-1">
+              {primaryChips.map((s) => (
+                <SkillChip key={s.skillId} name={s.skill.name} kind="mandatory" title={`from ${s.source.toLowerCase()}`} />
+              ))}
+            </div>
+          </SkillSourceCard>
+          <SkillSourceCard
+            title="Mandatory skills"
+            column={SKILL_SHEET.mandatory}
+            sheet={mandatoryText}
+            empty="No microskills on the sheet"
+            actions={
+              can("requirement:write") &&
+              !editSkills && (
+                <button
+                  className="text-[12px] text-[var(--accent)]"
+                  onClick={() => {
+                    setMand(mandatory.map((s) => s.skill.name).join(", "));
+                    setDes(desired.map((s) => s.skill.name).join(", "));
+                    setEditSkills(true);
+                  }}
+                >
+                  Edit
+                </button>
+              )
+            }
+          >
+            {editSkills ? (
+              <div className="space-y-3">
+                <label className="block text-[12px] text-[var(--ink-muted)]">
+                  Mandatory
+                  <textarea className={inputClass + " mt-1"} rows={3} value={mand} onChange={(e) => setMand(e.target.value)} />
+                </label>
+                <label className="block text-[12px] text-[var(--ink-muted)]">
+                  Desired
+                  <textarea className={inputClass + " mt-1"} rows={2} value={des} onChange={(e) => setDes(e.target.value)} />
+                </label>
+                <div className="flex gap-2">
+                  <Button size="sm" onClick={() => saveSkills.mutate()} disabled={saveSkills.isPending}>
+                    Save & re-match
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setEditSkills(false)}>
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-1">
+                {mandatoryChips.map((s) => (
+                  <SkillChip key={s.skillId} name={s.skill.name} kind="mandatory" title={`from ${s.source.toLowerCase()}`} />
+                ))}
+                {!mandatoryChips.length && <span className="text-[12px] text-[var(--ink-faint)]">None recorded</span>}
+              </div>
+            )}
+          </SkillSourceCard>
+          <SkillSourceCard title="Desired skills" column={SKILL_SHEET.desired} sheet={desiredText} empty="No secondary competency on the sheet">
+            <div className="flex flex-wrap gap-1">
+              {desired.map((s) => (
+                <SkillChip key={s.skillId} name={s.skill.name} kind="desired" />
+              ))}
+              {!desired.length && <span className="text-[12px] text-[var(--ink-faint)]">None recorded</span>}
+            </div>
+          </SkillSourceCard>
+
+          <Card title={`Pipeline · ${r.pipeline.length}`}>
+            {r.pipeline.length ? (
+              <ul className="space-y-2">
+                {r.pipeline.map((p) => (
+                  <li key={p.id} className="flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2">
+                    <div className="min-w-0 flex-1">
+                      <Link to={`/profiles/${p.profile.id}`} className="block truncate text-[13px] font-medium hover:text-[var(--accent)]">
+                        {p.profile.name}
+                      </Link>
+                      <div className="text-[11px] text-[var(--ink-muted)]">
+                        {p.profile.employeeId} · {p.owner?.name ?? "—"}
+                      </div>
+                    </div>
+                    {can("pipeline:write") ? (
+                      <select
+                        value={p.stage}
+                        onChange={(e) => moveStage.mutate({ id: p.id, stage: e.target.value as Stage })}
+                        className="rounded-md border border-[var(--line)] bg-white px-1.5 py-1 text-[11px]"
+                      >
+                        {["SHORTLISTED", "PROPOSED", "INTERVIEW", "SELECTED", "REJECTED", "WITHDRAWN"].map((s) => (
+                          <option key={s} value={s}>
+                            {s.toLowerCase()}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <StageBadge stage={p.stage} />
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-[12px] text-[var(--ink-muted)]">Shortlist or propose profiles from the ranked list.</p>
+            )}
+            {moveStage.error && <div className="mt-2"><ErrorState error={moveStage.error} /></div>}
+          </Card>
+
+          <Card title="Details">
+            <dl className="grid grid-cols-[100px_1fr] gap-x-3 gap-y-2 text-[12px]">
+              {[
+                ["Account", r.account],
+                ["Project", r.project],
+                ["Unit", r.businessUnit],
+                ["Location", [r.location, r.country].filter(Boolean).join(", ")],
+                ["Work mode", r.workMode],
+                ["Experience", r.experience],
+                ["Grade", r.grade],
+                ["Need by", fmtDate(r.startDate)],
+                ["Source", r.importBatch ? `${r.importBatch.fileName}` : "—"],
+              ].map(([k, v]) => (
+                <Fragment key={k}>
+                  <dt className="text-[var(--ink-muted)]">{k}</dt>
+                  <dd>{v || "—"}</dd>
+                </Fragment>
+              ))}
+            </dl>
+            {can("requirement:write") && (
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                <select className={selectClass} value={r.status} onChange={(e) => patch.mutate({ status: e.target.value })}>
+                  {["OPEN", "SOURCING", "PROPOSED", "ON_HOLD", "FULFILLED", "CANCELLED"].map((s) => (
+                    <option key={s} value={s}>
+                      {s.replace("_", " ").toLowerCase()}
+                    </option>
+                  ))}
+                </select>
+                <select className={selectClass} value={r.priority} onChange={(e) => patch.mutate({ priority: e.target.value })}>
+                  <option>P1</option>
+                  <option>P2</option>
+                  <option>P3</option>
+                </select>
+              </div>
+            )}
+            {r.description && (
+              <div className="mt-4 border-t border-[var(--line-soft)] pt-3">
+                <button onClick={() => setShowJd((v) => !v)} className="text-[12px] text-[var(--accent)]">
+                  {showJd ? "Hide" : "Show"} job description
+                </button>
+                {showJd && <p className="mt-2 whitespace-pre-wrap text-[12px] leading-relaxed text-[var(--ink-muted)]">{r.description}</p>}
+              </div>
+            )}
+          </Card>
+        </div>
+
+        <div className="min-w-0 space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            {(["ALL", "EXACT", "STRONG", "PARTIAL", ...(includeStretch ? ["STRETCH"] : [])] as (Tier | "ALL")[]).map((t) => (
+              <button
+                key={t}
+                onClick={() => setTierFilter(t)}
+                className={`rounded-full px-3 py-1 text-[12px] font-medium transition ${tierFilter === t ? "bg-[#1d1d1f] text-white" : "bg-[var(--bg-muted)] text-[var(--ink-muted)] hover:text-[var(--ink)]"}`}
+              >
+                {t === "ALL" ? "All" : t.charAt(0) + t.slice(1).toLowerCase()}
+                <span className="tabular ml-1.5 opacity-70">
+                  {t === "ALL" ? (matches.data ? matches.data.mappable + (includeStretch ? counts?.STRETCH ?? 0 : 0) : "…") : counts?.[t] ?? 0}
+                </span>
+              </button>
+            ))}
+            <div className="flex-1" />
+            <Toggle checked={includeAllocated} onChange={setIncludeAllocated} label="Include allocated" />
+            <Toggle checked={includeStretch} onChange={setIncludeStretch} label="Show stretch" />
+            <Button size="sm" variant="ghost" onClick={() => setTuning((v) => !v)}>
+              <SlidersHorizontal size={13} /> Tune
+            </Button>
+          </div>
+          {matches.data && items.length < (tierFilter === "ALL" ? matches.data.mappable + (includeStretch ? counts?.STRETCH ?? 0 : 0) : (counts?.[tierFilter as Tier] ?? 0)) && (
+            <p className="text-[12px] text-[var(--ink-muted)]">
+              Showing the best {items.length}. The count is everyone in the talent pool who can be mapped to this RGS.
+            </p>
+          )}
+
+          {tuning && (
+            <Card title="What-if weights" actions={<Button size="sm" variant="ghost" onClick={() => setWeights(null)}>Reset to policy</Button>}>
+              <p className="-mt-2 mb-4 text-[12px] text-[var(--ink-muted)]">Re-ranks live for this RGS only. The saved policy is unchanged.</p>
+              <div className="grid gap-4 md:grid-cols-3">
+                {Object.keys(WEIGHT_LABEL).map((k) => (
+                  <label key={k} className="text-[12px]">
+                    <div className="flex justify-between">
+                      <span>{WEIGHT_LABEL[k]}</span>
+                      <span className="tabular font-semibold">{effWeights[k] ?? 0}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={60}
+                      value={effWeights[k] ?? 0}
+                      onChange={(e) => setWeights({ ...(effWeights as Record<string, number>), [k]: Number(e.target.value) })}
+                      className="w-full accent-[#0071e3]"
+                    />
+                  </label>
+                ))}
+              </div>
+            </Card>
+          )}
+
+          <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-white">
+            {matches.isLoading ? (
+              <Skeleton className="m-4 h-64" />
+            ) : !items.length ? (
+              <div className="p-10">
+                <EmptyState
+                  title={matches.data?.items.length ? "No profiles in this tier" : "No profile in the pool fits this RGS"}
+                  body={
+                    matches.data?.items.length
+                      ? "Pick another tier above."
+                      : "Nobody meets enough of the mandatory skills. Try including allocated people or stretch fits, review the skills on the right, or raise it for external hiring."
+                  }
+                />
+              </div>
+            ) : (
+              <table className="w-full">
+                <thead className="border-b border-[var(--line)] bg-[var(--bg-raised)]">
+                  <tr>
+                    <th className={th + " w-8"} />
+                    <th className={th}>#</th>
+                    <th className={th}>Profile</th>
+                    <th className={th}>Fit</th>
+                    <th className={th}>Skills</th>
+                    <th className={th}>Availability</th>
+                    <th className={th + " text-right"}>Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--line-soft)]">
+                  {items.map((m) => (
+                    <Fragment key={m.profileId}>
+                      <tr className="table-row">
+                        <td className={td}>
+                          <button onClick={() => setOpen(open === m.profileId ? null : m.profileId)} className="text-[var(--ink-muted)] hover:text-[var(--ink)]">
+                            {open === m.profileId ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                          </button>
+                        </td>
+                        <td className={td + " tabular text-[var(--ink-muted)]"}>{m.rank}</td>
+                        <td className={td}>
+                          <div className="flex items-center gap-3">
+                            <Avatar name={m.profile.name} size={32} />
+                            <div>
+                              <Link to={`/profiles/${m.profile.id}`} className="whitespace-nowrap font-semibold hover:text-[var(--accent)]">
+                                {m.profile.name}
+                              </Link>
+                              <div className="text-[11px] text-[var(--ink-muted)]">
+                                <span className="font-mono">{m.profile.employeeId}</span> · {m.profile.grade} · {m.profile.totalExperience ?? "—"} yrs · {m.profile.location}
+                              </div>
+                            </div>
+                          </div>
+                          {rationale.get(m.profile.employeeId) && (
+                            <div className="mt-2 max-w-md rounded-lg bg-[#f3f8fe] px-2.5 py-1.5 text-[12px] text-[#0058ae]">
+                              <Sparkles size={11} className="mr-1 inline" />
+                              {rationale.get(m.profile.employeeId)}
+                            </div>
+                          )}
+                        </td>
+                        <td className={td}>
+                          <ScoreBar score={m.score} tier={m.tier} width={70} />
+                          <div className="mt-1.5">
+                            <TierBadge tier={m.tier} />
+                          </div>
+                        </td>
+                        <td className={td}>
+                          <div className="flex max-w-[520px] flex-wrap gap-1">
+                            {m.matched.map((s) => (
+                              <SkillChip key={s} name={s} kind="matched" />
+                            ))}
+                            {m.partial.map((s) => (
+                              <SkillChip key={s} name={s} kind="partial" />
+                            ))}
+                            {m.gaps.map((s) => (
+                              <SkillChip key={s} name={s} kind="gap" />
+                            ))}
+                          </div>
+                          {m.flags.length > 0 && (
+                            <div className="mt-1 max-w-[520px] truncate text-[11px] text-amber-700" title={m.flags.join(" · ")}>
+                              ⚑ {m.flags[0]}
+                              {m.flags.length > 1 && <span className="text-[var(--ink-muted)]"> +{m.flags.length - 1} more</span>}
+                            </div>
+                          )}
+                        </td>
+                        <td className={td}>
+                          <AvailabilityBadge status={m.profile.status} from={m.profile.availableFrom} />
+                        </td>
+                        <td className={td + " whitespace-nowrap text-right"}>
+                          {m.pipeline ? (
+                            <StageBadge stage={m.pipeline.stage} />
+                          ) : can("pipeline:write") ? (
+                            <div className="flex justify-end gap-1">
+                              <Button size="sm" variant="ghost" disabled={addToPipeline.isPending} onClick={() => addToPipeline.mutate({ profileId: m.profileId, stage: "SHORTLISTED", score: m.score })}>
+                                Shortlist
+                              </Button>
+                              <Button size="sm" disabled={addToPipeline.isPending} onClick={() => addToPipeline.mutate({ profileId: m.profileId, stage: "PROPOSED", score: m.score })}>
+                                Propose
+                              </Button>
+                            </div>
+                          ) : null}
+                        </td>
+                      </tr>
+                      {open === m.profileId && (
+                        <tr>
+                          <td colSpan={7} className="p-0">
+                            <Breakdown m={m} />
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+          {addToPipeline.error && <ErrorState error={addToPipeline.error} />}
+          <div className="text-[11px] text-[var(--ink-faint)]">
+            Ranked live against {matches.data?.poolSize ?? "…"} active profiles. Exact = every mandatory skill held directly, experience in range, available by the start date.
+          </div>
+        </div>
+    </div>
+  );
+}

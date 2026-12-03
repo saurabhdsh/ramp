@@ -1,0 +1,319 @@
+import { Prisma, type ImportKind, type SkillImportance } from "../../generated/prisma/client.js";
+import { prisma } from "../../lib/prisma.js";
+import { logger } from "../../lib/logger.js";
+import { badRequest } from "../../lib/errors.js";
+import { splitRequiredOptional } from "../skills/normalizer.js";
+import { getSkillIndex, invalidateSkillIndex, newResolveContext, resolveTokens, type ResolveContext } from "../skills/index.js";
+import { countryForStaffing } from "../matching/engine.js";
+import { invalidatePool, rematch } from "../matching/service.js";
+import { aiExtractRequirementSkills } from "../ai/assist.js";
+import { POOL_FIELDS, RGS_FIELDS, autoMap, findHeader, type FieldDef } from "./columns.js";
+import { readGrid, type SheetGrid } from "./excel.js";
+import {
+  asText,
+  blankIfPlaceholder,
+  parseAvailability,
+  parseDate,
+  parseExperienceRange,
+  parseInteger,
+  parseList,
+  parsePriority,
+  applyDeployable,
+  parseRequirementStatus,
+  parseYears,
+  staffingLocation,
+  type CellValue,
+} from "./parse.js";
+
+export type Mapping = Record<string, number | null>;
+export type RowError = { row: number; key?: string; message: string };
+
+const defsFor = (kind: ImportKind): FieldDef[] => (kind === "RGS" ? RGS_FIELDS : POOL_FIELDS);
+
+export async function previewImport(kind: ImportKind, buffer: Buffer, fileName: string, sheetName?: string) {
+  const defs = defsFor(kind);
+  const grid = await readGrid(buffer, fileName, defs, sheetName);
+  const mapping = autoMap(grid.headers, defs);
+  const missing = defs.filter((d) => d.required && mapping[d.field] === null).map((d) => d.label);
+  const index = await getSkillIndex();
+  const skillCols = kind === "RGS" ? ["primarySkill", "mandatorySkills", "desiredSkills"] : ["primarySkill", "secondarySkills", "skills"];
+  const unknownSkills = new Map<string, number>();
+  for (const row of grid.rows) {
+    for (const f of skillCols) {
+      const col = mapping[f];
+      if (col === null || col === undefined) continue;
+      for (const t of index.split(asText(row[col]))) if (!index.resolve(t.token)) unknownSkills.set(t.token, (unknownSkills.get(t.token) ?? 0) + 1);
+    }
+  }
+  return {
+    kind,
+    sheetName: grid.sheetName,
+    sheetNames: grid.sheetNames,
+    headerRow: grid.headerRow,
+    headers: grid.headers,
+    totalRows: grid.rows.length,
+    sample: grid.rows.slice(0, 8).map((r) => r.map((c) => (c instanceof Date ? c.toISOString().slice(0, 10) : c))),
+    fields: defs.map((d) => ({ field: d.field, label: d.label, required: Boolean(d.required) })),
+    mapping,
+    missingRequired: missing,
+    unknownSkills: [...unknownSkills.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([token, count]) => ({ token, count })),
+  };
+}
+
+const cell = (row: CellValue[], mapping: Mapping, f: string): CellValue => {
+  const c = mapping[f];
+  return c === null || c === undefined ? null : (row[c] ?? null);
+};
+
+function rawRow(headers: string[], row: CellValue[]) {
+  const o: Record<string, unknown> = {};
+  headers.forEach((h, i) => {
+    const v = row[i];
+    if (v !== null && v !== undefined && v !== "") o[h] = v instanceof Date ? v.toISOString() : v;
+  });
+  return o;
+}
+
+async function commitRequirementRow(
+  grid: SheetGrid,
+  row: CellValue[],
+  mapping: Mapping,
+  batchId: string,
+  ctx: ResolveContext,
+): Promise<"inserted" | "updated"> {
+  const index = await getSkillIndex();
+  const rgsId = asText(cell(row, mapping, "rgsId"))?.replace(/\.0$/, "");
+  if (!rgsId) throw new Error("RGS ID is empty");
+  const range = parseExperienceRange(cell(row, mapping, "experience"));
+  const minExp = parseYears(cell(row, mapping, "minExperience")) ?? range.min;
+  const maxExp = parseYears(cell(row, mapping, "maxExperience")) ?? range.max;
+  const primary = blankIfPlaceholder(asText(cell(row, mapping, "primarySkill")));
+  const mandatoryRaw = [primary, blankIfPlaceholder(asText(cell(row, mapping, "mandatorySkills")))].filter(Boolean).join(", ") || null;
+  const desiredRaw = blankIfPlaceholder(asText(cell(row, mapping, "desiredSkills")));
+  const extraCol = findHeader(grid.headers, "Additional Information");
+  const extra = extraCol === null ? null : blankIfPlaceholder(asText(row[extraCol]));
+  let description = blankIfPlaceholder(asText(cell(row, mapping, "description")));
+  if (extra && extra !== description) description = description ? `${description}\n${extra}` : extra;
+  const title = asText(cell(row, mapping, "title")) ?? (primary ? `${primary} resource` : `Requirement ${rgsId}`);
+  const workMode = asText(cell(row, mapping, "workMode"));
+  const branchCol = findHeader(grid.headers, "Rmg Offshore Branch");
+  const cityCol = findHeader(grid.headers, "Requirement City");
+  const location = staffingLocation(
+    workMode,
+    branchCol === null ? null : blankIfPlaceholder(asText(row[branchCol])),
+    cityCol === null ? null : blankIfPlaceholder(asText(row[cityCol])),
+    asText(cell(row, mapping, "location")),
+  );
+
+  // skills: sheet columns → AI (if configured) → deterministic scan of title + JD
+  const m = await resolveTokens(index.split(mandatoryRaw), ctx);
+  const d = await resolveTokens(index.split(desiredRaw), ctx);
+  const skills: { skillId: string; importance: SkillImportance; source: "SHEET" | "TEXT" | "AI"; minProficiency: number | null }[] = [];
+  for (const s of m.resolved) skills.push({ skillId: s.skillId, importance: "MANDATORY", source: "SHEET", minProficiency: s.proficiency ?? null });
+  for (const s of d.resolved) if (!skills.some((x) => x.skillId === s.skillId)) skills.push({ skillId: s.skillId, importance: "DESIRED", source: "SHEET", minProficiency: null });
+  if (!skills.length) {
+    const ai = await aiExtractRequirementSkills({ title, description }).catch(() => null);
+    if (ai) {
+      const am = await resolveTokens(ai.mandatory.map((t) => ({ raw: t, token: t })), ctx);
+      const ad = await resolveTokens(ai.desired.map((t) => ({ raw: t, token: t })), ctx);
+      for (const s of am.resolved) skills.push({ skillId: s.skillId, importance: "MANDATORY", source: "AI", minProficiency: null });
+      for (const s of ad.resolved) if (!skills.some((x) => x.skillId === s.skillId)) skills.push({ skillId: s.skillId, importance: "DESIRED", source: "AI", minProficiency: null });
+    } else {
+      const parts = splitRequiredOptional(`${title}. ${description ?? ""}`);
+      for (const id of index.scanText(parts.required).slice(0, 8))
+        skills.push({ skillId: id, importance: "MANDATORY", source: "TEXT", minProficiency: null });
+      for (const id of index.scanText(parts.optional).slice(0, 6))
+        if (!skills.some((x) => x.skillId === id)) skills.push({ skillId: id, importance: "DESIRED", source: "TEXT", minProficiency: null });
+    }
+  }
+
+  const data = {
+    title,
+    account: asText(cell(row, mapping, "account")),
+    project: asText(cell(row, mapping, "project")),
+    businessUnit: asText(cell(row, mapping, "businessUnit")),
+    location,
+    country: countryForStaffing(workMode, location, asText(cell(row, mapping, "country"))),
+    workMode,
+    minExperience: minExp,
+    maxExperience: maxExp,
+    grade: asText(cell(row, mapping, "grade")),
+    positions: Math.max(1, parseInteger(cell(row, mapping, "positions"), 1)),
+    startDate: parseDate(cell(row, mapping, "startDate")),
+    priority: parsePriority(cell(row, mapping, "priority")),
+    status: parseRequirementStatus(cell(row, mapping, "status")),
+    mandatorySkillsRaw: mandatoryRaw,
+    desiredSkillsRaw: desiredRaw,
+    description,
+    raw: rawRow(grid.headers, row) as Prisma.InputJsonValue,
+    importBatchId: batchId,
+  };
+
+  const existing = await prisma.requirement.findUnique({ where: { rgsId }, select: { id: true } });
+  await prisma.$transaction(async (tx) => {
+    const req = await tx.requirement.upsert({ where: { rgsId }, update: data, create: { rgsId, ...data } });
+    // keep manual skill edits; replace sheet/AI-derived ones
+    await tx.requirementSkill.deleteMany({ where: { requirementId: req.id, source: { in: ["SHEET", "TEXT", "AI"] } } });
+    const manual = await tx.requirementSkill.findMany({ where: { requirementId: req.id }, select: { skillId: true } });
+    const keep = new Set(manual.map((x) => x.skillId));
+    const fresh = skills.filter((s) => !keep.has(s.skillId));
+    if (fresh.length) await tx.requirementSkill.createMany({ data: fresh.map((s) => ({ ...s, requirementId: req.id })) });
+  });
+  return existing ? "updated" : "inserted";
+}
+
+async function commitProfileRow(
+  grid: SheetGrid,
+  row: CellValue[],
+  mapping: Mapping,
+  batchId: string,
+  ctx: ResolveContext,
+): Promise<"inserted" | "updated"> {
+  const index = await getSkillIndex();
+  const employeeId = asText(cell(row, mapping, "employeeId"))?.replace(/\.0$/, "");
+  if (!employeeId) throw new Error("Employee ID is empty");
+  const name = asText(cell(row, mapping, "name"));
+  if (!name) throw new Error("Name is empty");
+  const primaryRaw = blankIfPlaceholder(asText(cell(row, mapping, "primarySkill")));
+  const secondaryRaw = blankIfPlaceholder(asText(cell(row, mapping, "secondarySkills")));
+  const allRaw = blankIfPlaceholder(asText(cell(row, mapping, "skills")));
+  const assessedRaw = blankIfPlaceholder(asText(cell(row, mapping, "certifications")));
+  const summary = asText(cell(row, mapping, "summary"));
+
+  const prim = await resolveTokens(index.split(primaryRaw), ctx);
+  const rest = await resolveTokens([...index.split(secondaryRaw), ...index.split(allRaw)], ctx);
+  const assessed = await resolveTokens(index.split(assessedRaw), ctx, false);
+  const skills = new Map<string, { proficiency: number; years: number | null; isPrimary: boolean }>();
+  for (const s of prim.resolved) skills.set(s.skillId, { proficiency: s.proficiency ?? 4, years: s.years ?? null, isPrimary: true });
+  for (const s of rest.resolved)
+    if (!skills.has(s.skillId)) skills.set(s.skillId, { proficiency: s.proficiency ?? 3, years: s.years ?? null, isPrimary: false });
+  for (const s of assessed.resolved)
+    if (!skills.has(s.skillId)) skills.set(s.skillId, { proficiency: s.proficiency ?? 3, years: s.years ?? null, isPrimary: false });
+  for (const id of index.scanText(assessedRaw))
+    if (!skills.has(id)) skills.set(id, { proficiency: 3, years: null, isPrimary: false });
+  // summary mentions count as working knowledge
+  for (const id of index.scanText(summary)) if (!skills.has(id)) skills.set(id, { proficiency: 2, years: null, isPrimary: false });
+
+  const mappCol = findHeader(grid.headers, "Mapp Reason");
+  const status = applyDeployable(
+    parseAvailability(cell(row, mapping, "status")),
+    mappCol === null ? null : asText(row[mappCol]),
+  );
+  const expBand = parseExperienceRange(cell(row, mapping, "totalExperience"));
+  const data = {
+    name,
+    email: asText(cell(row, mapping, "email")),
+    grade: asText(cell(row, mapping, "grade"))?.toUpperCase() ?? null,
+    designation: asText(cell(row, mapping, "designation")),
+    totalExperience: expBand.min,
+    experienceMax: expBand.max != null && expBand.min != null && expBand.max > expBand.min ? expBand.max : null,
+    location: asText(cell(row, mapping, "location")),
+    country: asText(cell(row, mapping, "country")),
+    status,
+    availableFrom: parseDate(cell(row, mapping, "availableFrom")),
+    currentProject: asText(cell(row, mapping, "currentProject")),
+    primarySkillRaw: primaryRaw,
+    skillsRaw: [secondaryRaw, allRaw].filter(Boolean).join(", ") || null,
+    certifications: parseList(cell(row, mapping, "certifications")),
+    summary,
+    raw: rawRow(grid.headers, row) as Prisma.InputJsonValue,
+    isActive: true,
+    importBatchId: batchId,
+  };
+  const existing = await prisma.profile.findUnique({ where: { employeeId }, select: { id: true } });
+  await prisma.$transaction(async (tx) => {
+    const p = await tx.profile.upsert({ where: { employeeId }, update: data, create: { employeeId, ...data } });
+    await tx.profileSkill.deleteMany({ where: { profileId: p.id } });
+    if (skills.size)
+      await tx.profileSkill.createMany({ data: [...skills.entries()].map(([skillId, s]) => ({ profileId: p.id, skillId, ...s })) });
+  });
+  return existing ? "updated" : "inserted";
+}
+
+export async function commitImport(opts: {
+  kind: ImportKind;
+  buffer: Buffer;
+  fileName: string;
+  sheetName?: string;
+  mapping?: Mapping;
+  /** POOL only: deactivate profiles that are not in this file (full bench snapshot) */
+  replaceMode?: boolean;
+  actorId?: string;
+}) {
+  const defs = defsFor(opts.kind);
+  const grid = await readGrid(opts.buffer, opts.fileName, defs, opts.sheetName);
+  const mapping = { ...autoMap(grid.headers, defs), ...(opts.mapping ?? {}) };
+  const missing = defs.filter((d) => d.required && (mapping[d.field] === null || mapping[d.field] === undefined));
+  if (missing.length) throw badRequest(`Map the required column(s): ${missing.map((m) => m.label).join(", ")}`);
+
+  const batch = await prisma.importBatch.create({
+    data: {
+      kind: opts.kind,
+      fileName: opts.fileName,
+      sheetName: grid.sheetName,
+      status: "PROCESSING",
+      totalRows: grid.rows.length,
+      mapping: mapping as Prisma.InputJsonValue,
+      createdById: opts.actorId,
+    },
+  });
+
+  const ctx = newResolveContext();
+  const errors: RowError[] = [];
+  let inserted = 0;
+  let updated = 0;
+  const seenKeys = new Set<string>();
+  const keyField = opts.kind === "RGS" ? "rgsId" : "employeeId";
+
+  for (let i = 0; i < grid.rows.length; i++) {
+    const row = grid.rows[i];
+    const excelRow = grid.rowNumbers[i] ?? grid.headerRow + 1 + i;
+    const key = asText(cell(row, mapping, keyField))?.replace(/\.0$/, "") ?? undefined;
+    if (key && seenKeys.has(key)) {
+      errors.push({ row: excelRow, key, message: "Duplicate key in file — later row wins" });
+    }
+    if (key) seenKeys.add(key);
+    try {
+      const r =
+        opts.kind === "RGS"
+          ? await commitRequirementRow(grid, row, mapping, batch.id, ctx)
+          : await commitProfileRow(grid, row, mapping, batch.id, ctx);
+      if (r === "inserted") inserted++;
+      else updated++;
+    } catch (err) {
+      errors.push({ row: excelRow, key, message: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  let deactivated = 0;
+  if (opts.kind === "POOL" && opts.replaceMode && seenKeys.size) {
+    const res = await prisma.profile.updateMany({
+      where: { employeeId: { notIn: [...seenKeys] }, isActive: true },
+      data: { isActive: false },
+    });
+    deactivated = res.count;
+  }
+
+  invalidateSkillIndex();
+  invalidatePool();
+  const failed = errors.filter((e) => !e.message.startsWith("Duplicate")).length;
+  const done = await prisma.importBatch.update({
+    where: { id: batch.id },
+    data: {
+      status: failed ? (failed === grid.rows.length ? "FAILED" : "COMPLETED_WITH_ERRORS") : "COMPLETED",
+      inserted,
+      updated,
+      failed,
+      newSkills: ctx.newSkills,
+      errors: errors.slice(0, 500) as unknown as Prisma.InputJsonValue,
+      finishedAt: new Date(),
+    },
+  });
+
+  // refresh materialised matches: pool change affects every RGS
+  const rm = await rematch().catch((err) => {
+    logger.error("rematch after import failed", { err: String(err) });
+    return null;
+  });
+  return { batch: done, deactivated, rematch: rm };
+}

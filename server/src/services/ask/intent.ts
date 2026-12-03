@@ -1,0 +1,80 @@
+/**
+ * Ask RAMP intent model. A rule-based parser always runs (works with no AI configured);
+ * when an LLM is configured it refines the intent, and IDs are always re-validated against the DB.
+ */
+import type { AvailabilityStatus } from "../../generated/prisma/client.js";
+import type { SkillIndex } from "../skills/normalizer.js";
+import { normaliseCities } from "../matching/engine.js";
+
+export type IntentKind = "MATCH_RGS" | "RGS_STATUS" | "PROFILE_FIT" | "SEARCH_PROFILES" | "GAP_RGS" | "SKILL_SUPPLY" | "LIST_RGS" | "POOL" | "OVERVIEW";
+
+export type Intent = {
+  kind: IntentKind;
+  idTokens: string[];
+  rgsIds: string[];
+  employeeIds: string[];
+  skills: string[]; // skill ids
+  location: string | null;
+  minExperience: number | null;
+  maxExperience: number | null;
+  grade: string | null;
+  statuses: AvailabilityStatus[];
+  exactOnly: boolean;
+  limit: number;
+  account: string | null;
+  workMode: "offshore" | "onsite" | "remote" | null;
+  rgsStatus: "OPEN" | "SOURCING" | "PROPOSED" | "ACTIVE" | null;
+  availableOnly: boolean;
+};
+
+export function extractIdTokens(q: string): string[] {
+  const out = new Set<string>();
+  for (const m of q.matchAll(/\b([A-Z]{0,6}[-_]?\d{4,12}(?:[-_][A-Z0-9]+)?)\b/gi)) out.add(m[1]);
+  return [...out];
+}
+
+export function parseIntentRules(q: string, index: SkillIndex): Omit<Intent, "rgsIds" | "employeeIds"> {
+  const s = q.toLowerCase();
+  const idTokens = extractIdTokens(q);
+  const skills = index.scanText(q.replace(/\b[A-Z]{0,6}[-_]?\d{4,12}\b/gi, " "));
+  const loc = normaliseCities(q);
+  const exp = /(\d+(?:\.\d+)?)\s*(?:\+|plus)?\s*(?:-|to)?\s*(\d+(?:\.\d+)?)?\s*(?:yrs?|years?)/.exec(s);
+  const grade = /\b(c1|c2|c3a|c3b|c4|c5|y)\b/i.exec(q)?.[1]?.toUpperCase() ?? null;
+  const statuses: AvailabilityStatus[] = [];
+  if (/\bbench|free pool|deployable|available now|immediately\b/.test(s)) statuses.push("BENCH");
+  if (/releas|roll.?off/.test(s)) statuses.push("RELEASING");
+  if (/\bavailable\b/.test(s) && !statuses.length) statuses.push("BENCH", "RELEASING");
+  const exactOnly = /\bexact|perfect|100%|fully\b/.test(s);
+  const lim = /\btop\s*(\d{1,2})\b/.exec(s);
+  const limit = lim ? Math.min(25, Number(lim[1])) : exactOnly ? 10 : 8;
+
+  let kind: IntentKind = "OVERVIEW";
+  const workMode = /\boffshore\b/.test(s) ? "offshore" : /\bonsite\b/.test(s) ? "onsite" : /\bremote\b/.test(s) ? "remote" : null;
+  const rgsStatus = /\bin progress\b/.test(s) ? "SOURCING" : /\bproposed\b/.test(s) ? "PROPOSED" : /\bopen rgs\b|\bstatus open\b/.test(s) ? "OPEN" : null;
+  if (/no (fit|match|profile|candidate)|unfulfil|can'?t (be )?(fill|fulfil)|gaps?\b.*\brgs|rgs.*\b(gap|risk|at risk|without)|cannot be mapped|can't be mapped|no one can/.test(s)) kind = "GAP_RGS";
+  else if (/how many|count|supply|headcount|availability of/.test(s) && skills.length && !idTokens.length) kind = "SKILL_SUPPLY";
+  else if (idTokens.length && /\bhow many\b/.test(s) && /\bmapp/.test(s)) kind = "RGS_STATUS";
+  else if (idTokens.length && /\b(emp|employee|associate|profile of|for employee|best rgs|which rgs|suitable rgs)\b/.test(s)) kind = "PROFILE_FIT";
+  else if (idTokens.length && /\b(status|details?|what does|requirement of|describe)\b/.test(s) && !/profile|candidate|fit|match|fulfil|who|mapp/.test(s)) kind = "RGS_STATUS";
+  else if (idTokens.length) kind = "MATCH_RGS";
+  else if ((workMode || rgsStatus) && /\brgs|requirement|demand|open\b/.test(s)) kind = "LIST_RGS";
+  else if (/\b(how many|count|number of)\b/.test(s) && /\b(available|unallocated|bench|talent pool|people|resources)\b/.test(s) && !skills.length) kind = "POOL";
+  else if (skills.length) kind = "SEARCH_PROFILES";
+
+  return {
+    kind,
+    idTokens,
+    skills,
+    location: loc.cities[0] ?? null,
+    minExperience: exp ? Number(exp[1]) : null,
+    maxExperience: exp?.[2] ? Number(exp[2]) : null,
+    grade,
+    statuses,
+    exactOnly,
+    limit,
+    account: null,
+    workMode,
+    rgsStatus,
+    availableOnly: /\b(available|unallocated|bench)\b/.test(s),
+  };
+}

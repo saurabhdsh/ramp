@@ -1,0 +1,277 @@
+import { Router } from "express";
+import { Prisma } from "../generated/prisma/client.js";
+import { z } from "zod";
+import { h } from "../lib/http.js";
+import { prisma } from "../lib/prisma.js";
+import { audit } from "../lib/audit.js";
+import { badRequest, notFound } from "../lib/errors.js";
+import { validate } from "../middleware/error.js";
+import { requirePermission } from "../middleware/auth.js";
+import { liveMatch, rematch, invalidatePool } from "../services/matching/service.js";
+import { getSkillIndex, newResolveContext, resolveTokens, invalidateSkillIndex } from "../services/skills/index.js";
+import { aiExplainMatches } from "../services/ai/assist.js";
+import { matchesWorkbook } from "../services/export/excel.js";
+import type { MatchOutcome } from "../services/matching/engine.js";
+
+export const requirementsRouter = Router();
+
+const fmtExp = (min: number | null, max: number | null) =>
+  min === null && max === null ? "Any" : max === null ? `${min}+ yrs` : `${min ?? 0}–${max} yrs`;
+
+requirementsRouter.get(
+  "/",
+  requirePermission("requirement:read"),
+  h(async (req, res) => {
+    const q = String(req.query.q ?? "").trim();
+    const status = String(req.query.status ?? "ACTIVE");
+    const priority = req.query.priority ? String(req.query.priority) : undefined;
+    const coverage = req.query.coverage ? String(req.query.coverage) : undefined;
+    const page = Math.max(1, Number(req.query.page ?? 1));
+    const pageSize = Math.min(200, Math.max(10, Number(req.query.pageSize ?? 50)));
+
+    const where: Prisma.RequirementWhereInput = {};
+    if (status === "ACTIVE") where.status = { in: ["OPEN", "SOURCING", "PROPOSED"] };
+    else if (status !== "ALL") where.status = status as Prisma.EnumRequirementStatusFilter["equals"];
+    if (priority) where.priority = priority as Prisma.EnumPriorityFilter["equals"];
+    if (q) {
+      where.OR = [
+        { rgsId: { contains: q, mode: "insensitive" } },
+        { title: { contains: q, mode: "insensitive" } },
+        { account: { contains: q, mode: "insensitive" } },
+        { location: { contains: q, mode: "insensitive" } },
+        { mandatorySkillsRaw: { contains: q, mode: "insensitive" } },
+      ];
+    }
+    if (coverage === "EXACT") where.matches = { some: { tier: "EXACT" } };
+    if (coverage === "NONE") where.matches = { none: {} };
+    if (coverage === "NO_EXACT") where.matches = { none: { tier: "EXACT" } };
+
+    const [total, rows] = await Promise.all([
+      prisma.requirement.count({ where }),
+      prisma.requirement.findMany({
+        where,
+        orderBy: [{ priority: "asc" }, { startDate: "asc" }, { rgsId: "asc" }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+        include: {
+          skills: { include: { skill: { select: { name: true } } } },
+          matches: { select: { tier: true, score: true }, orderBy: { rank: "asc" } },
+          _count: { select: { pipeline: true } },
+        },
+      }),
+    ]);
+    res.json({
+      total,
+      page,
+      pageSize,
+      items: rows.map((r) => ({
+        id: r.id,
+        rgsId: r.rgsId,
+        title: r.title,
+        account: r.account,
+        location: r.location,
+        experience: fmtExp(r.minExperience, r.maxExperience),
+        grade: r.grade,
+        positions: r.positions,
+        filled: r.filled,
+        startDate: r.startDate,
+        priority: r.priority,
+        status: r.status,
+        mandatory: r.skills.filter((s) => s.importance === "MANDATORY").map((s) => s.skill.name),
+        desired: r.skills.filter((s) => s.importance === "DESIRED").map((s) => s.skill.name),
+        exact: r.poolExact,
+        strong: r.poolStrong,
+        partial: r.poolPartial,
+        mappable: r.poolExact + r.poolStrong + r.poolPartial,
+        bestScore: r.matches[0]?.score ?? null,
+        pipeline: r._count.pipeline,
+      })),
+    });
+  }),
+);
+
+requirementsRouter.get(
+  "/:id",
+  requirePermission("requirement:read"),
+  h(async (req, res) => {
+    const r = await prisma.requirement.findFirst({
+      where: { OR: [{ id: req.params.id }, { rgsId: req.params.id }] },
+      include: {
+        skills: { include: { skill: true }, orderBy: { importance: "asc" } },
+        pipeline: { include: { profile: true, owner: { select: { name: true } } }, orderBy: { updatedAt: "desc" } },
+        importBatch: { select: { fileName: true, createdAt: true } },
+      },
+    });
+    if (!r) throw notFound("RGS not found");
+    res.json({ ...r, experience: fmtExp(r.minExperience, r.maxExperience) });
+  }),
+);
+
+const matchQuery = z.object({
+  includeAllocated: z.enum(["true", "false"]).optional(),
+  includeStretch: z.enum(["true", "false"]).optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+  weights: z.string().optional(),
+});
+
+requirementsRouter.get(
+  "/:id/matches",
+  requirePermission("requirement:read"),
+  validate(matchQuery, "query"),
+  h(async (req, res) => {
+    const q = req.query as z.infer<typeof matchQuery>;
+    let weights: Record<string, number> | undefined;
+    if (q.weights) {
+      try {
+        weights = JSON.parse(q.weights);
+      } catch {
+        throw badRequest("weights must be JSON");
+      }
+    }
+    const result = await liveMatch(
+      req.params.id,
+      {
+        includeAllocated: q.includeAllocated === "true",
+        includeStretch: q.includeStretch === "true",
+        ...(weights ? { weights: weights as never } : {}),
+      },
+      q.limit ?? 50,
+    );
+    if (!result) throw notFound("RGS not found");
+    const profiles = await prisma.profile.findMany({
+      where: { id: { in: result.outcomes.map((o) => o.profileId) } },
+      include: { pipeline: { where: { requirementId: req.params.id } } },
+    });
+    const pm = new Map(profiles.map((p) => [p.id, p]));
+    res.json({
+      poolSize: result.poolSize,
+      mappable: result.mappable,
+      config: result.config,
+      counts: result.counts,
+      items: result.outcomes.map((o, i) => {
+        const p = pm.get(o.profileId)!;
+        return {
+          rank: i + 1,
+          ...o,
+          profile: {
+            id: p.id, employeeId: p.employeeId, name: p.name, email: p.email, grade: p.grade, designation: p.designation,
+            totalExperience: p.totalExperience, location: p.location, status: p.status, availableFrom: p.availableFrom,
+            currentProject: p.currentProject,
+          },
+          pipeline: p.pipeline[0] ? { id: p.pipeline[0].id, stage: p.pipeline[0].stage } : null,
+        };
+      }),
+    });
+  }),
+);
+
+requirementsRouter.post(
+  "/:id/explain",
+  requirePermission("match:run"),
+  h(async (req, res) => {
+    const result = await liveMatch(req.params.id, {}, 8);
+    if (!result) throw notFound("RGS not found");
+    const r = result.requirement;
+    const profiles = await prisma.profile.findMany({ where: { id: { in: result.outcomes.map((o) => o.profileId) } } });
+    const pm = new Map(profiles.map((p) => [p.id, p]));
+    const index = await getSkillIndex();
+    const out = await aiExplainMatches(
+      {
+        rgsId: r.rgsId,
+        title: r.title,
+        summary: `Mandatory: ${r.skills.filter((s) => s.importance === "MANDATORY").map((s) => index.name(s.skillId)).join(", ")}; Desired: ${r.skills.filter((s) => s.importance === "DESIRED").map((s) => index.name(s.skillId)).join(", ")}; Experience ${fmtExp(r.minExperience, r.maxExperience)}; Grade ${r.grade ?? "any"}; Location ${r.location ?? "any"}.`,
+      },
+      result.outcomes.map((o) => {
+        const p = pm.get(o.profileId)!;
+        return { employeeId: p.employeeId, name: p.name, score: o.score, tier: o.tier, matched: o.matched, partial: o.partial, gaps: o.gaps, flags: o.flags, experience: p.totalExperience, grade: p.grade, location: p.location, status: p.status };
+      }),
+    );
+    if (!out) return res.json({ available: false, items: [], recommendation: null });
+    res.json({ available: true, ...out });
+  }),
+);
+
+requirementsRouter.patch(
+  "/:id",
+  requirePermission("requirement:write"),
+  validate(
+    z.object({
+      status: z.enum(["OPEN", "SOURCING", "PROPOSED", "ON_HOLD", "FULFILLED", "CANCELLED"]).optional(),
+      priority: z.enum(["P1", "P2", "P3"]).optional(),
+      positions: z.number().int().min(1).max(500).optional(),
+      filled: z.number().int().min(0).optional(),
+      location: z.string().nullable().optional(),
+      grade: z.string().nullable().optional(),
+      minExperience: z.number().nullable().optional(),
+      maxExperience: z.number().nullable().optional(),
+    }),
+  ),
+  h(async (req, res) => {
+    const r = await prisma.requirement.update({ where: { id: req.params.id }, data: req.body });
+    await audit(req.user!.id, "requirement.update", "Requirement", r.id, req.body);
+    await rematch([r.id]);
+    invalidatePool();
+    res.json(r);
+  }),
+);
+
+requirementsRouter.put(
+  "/:id/skills",
+  requirePermission("requirement:write"),
+  validate(z.object({ skills: z.array(z.object({ name: z.string().min(1), importance: z.enum(["MANDATORY", "DESIRED"]), minProficiency: z.number().int().min(1).max(5).nullable().optional() })).max(30) })),
+  h(async (req, res) => {
+    const r = await prisma.requirement.findUnique({ where: { id: req.params.id } });
+    if (!r) throw notFound();
+    const ctx = newResolveContext();
+    const rows: { skillId: string; importance: "MANDATORY" | "DESIRED"; minProficiency: number | null }[] = [];
+    for (const s of req.body.skills as { name: string; importance: "MANDATORY" | "DESIRED"; minProficiency?: number | null }[]) {
+      const { resolved } = await resolveTokens([{ raw: s.name, token: s.name }], ctx);
+      if (resolved[0] && !rows.some((x) => x.skillId === resolved[0].skillId)) rows.push({ skillId: resolved[0].skillId, importance: s.importance, minProficiency: s.minProficiency ?? null });
+    }
+    await prisma.$transaction([
+      prisma.requirementSkill.deleteMany({ where: { requirementId: r.id } }),
+      prisma.requirementSkill.createMany({ data: rows.map((x) => ({ ...x, requirementId: r.id, source: "MANUAL" as const })) }),
+    ]);
+    if (ctx.newSkills) invalidateSkillIndex();
+    await audit(req.user!.id, "requirement.skills", "Requirement", r.id, { skills: req.body.skills });
+    await rematch([r.id]);
+    res.json({ ok: true, count: rows.length });
+  }),
+);
+
+requirementsRouter.post(
+  "/:id/rematch",
+  requirePermission("match:run"),
+  h(async (req, res) => {
+    res.json(await rematch([req.params.id]));
+  }),
+);
+
+requirementsRouter.get(
+  "/:id/export",
+  requirePermission("export:read"),
+  h(async (req, res) => {
+    const result = await liveMatch(req.params.id, { includeAllocated: req.query.includeAllocated === "true" }, 100);
+    if (!result) throw notFound();
+    const r = result.requirement;
+    const index = await getSkillIndex();
+    const profiles = await prisma.profile.findMany({
+      where: { id: { in: result.outcomes.map((o) => o.profileId) } },
+      include: { pipeline: { where: { requirementId: r.id } } },
+    });
+    const pm = new Map(profiles.map((p) => [p.id, p]));
+    const buf = await matchesWorkbook(
+      {
+        rgsId: r.rgsId, title: r.title, account: r.account, location: r.location, grade: r.grade, positions: r.positions,
+        experience: fmtExp(r.minExperience, r.maxExperience),
+        mandatory: r.skills.filter((s) => s.importance === "MANDATORY").map((s) => index.name(s.skillId)),
+        desired: r.skills.filter((s) => s.importance === "DESIRED").map((s) => index.name(s.skillId)),
+      },
+      result.outcomes.map((o: MatchOutcome) => ({ outcome: o, profile: pm.get(o.profileId)!, stage: pm.get(o.profileId)!.pipeline[0]?.stage ?? null })),
+    );
+    await audit(req.user!.id, "requirement.export", "Requirement", r.id);
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader("Content-Disposition", `attachment; filename="RGS_${r.rgsId}_matches.xlsx"`);
+    res.send(Buffer.from(buf as ArrayBuffer));
+  }),
+);

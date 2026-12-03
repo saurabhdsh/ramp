@@ -1,0 +1,166 @@
+import { Prisma, type MatchTier } from "../../generated/prisma/client.js";
+import { prisma } from "../../lib/prisma.js";
+import { logger } from "../../lib/logger.js";
+import { env } from "../../config/env.js";
+import { getSkillIndex } from "../skills/index.js";
+import { getMatchConfig } from "../settings/index.js";
+import {
+  countryForStaffing,
+  matchProfile,
+  matchRequirement,
+  rankMatches,
+  type MatchConfig,
+  type MatchOutcome,
+  type ProfileInput,
+  type RequirementInput,
+} from "./engine.js";
+
+export const ACTIVE_RGS_STATUSES = ["OPEN", "SOURCING", "PROPOSED"] as const;
+
+let poolCache: { at: number; profiles: ProfileInput[] } | null = null;
+const POOL_TTL_MS = 60_000;
+
+export function invalidatePool() {
+  poolCache = null;
+}
+
+export async function loadPool(force = false): Promise<ProfileInput[]> {
+  if (!force && poolCache && Date.now() - poolCache.at < POOL_TTL_MS) return poolCache.profiles;
+  const rows = await prisma.profile.findMany({
+    where: { isActive: true },
+    include: {
+      skills: true,
+      pipeline: {
+        where: { stage: { in: ["SHORTLISTED", "PROPOSED", "INTERVIEW", "SELECTED"] } },
+        include: { requirement: { select: { rgsId: true, status: true } } },
+      },
+    },
+  });
+  const profiles: ProfileInput[] = rows.map((r) => ({
+    id: r.id,
+    employeeId: r.employeeId,
+    name: r.name,
+    grade: r.grade,
+    designation: r.designation,
+    totalExperience: r.totalExperience,
+    experienceMax: r.experienceMax,
+    location: r.location,
+    country: r.country,
+    status: r.status,
+    availableFrom: r.availableFrom,
+    isActive: r.isActive,
+    skills: new Map(r.skills.map((s) => [s.skillId, { proficiency: s.proficiency, years: s.years, isPrimary: s.isPrimary }])),
+    engagements: r.pipeline
+      .filter((e) => e.requirement.status !== "CANCELLED" && e.requirement.status !== "FULFILLED")
+      .map((e) => ({ requirementId: e.requirementId, rgsId: e.requirement.rgsId, stage: e.stage })),
+  }));
+  poolCache = { at: Date.now(), profiles };
+  return profiles;
+}
+
+type ReqWithSkills = Prisma.RequirementGetPayload<{ include: { skills: true } }>;
+
+export function toRequirementInput(r: ReqWithSkills): RequirementInput {
+  return {
+    id: r.id,
+    rgsId: r.rgsId,
+    title: r.title,
+    location: r.location,
+    country: r.country,
+    workMode: r.workMode,
+    minExperience: r.minExperience,
+    maxExperience: r.maxExperience,
+    grade: r.grade,
+    startDate: r.startDate,
+    skills: r.skills.map((s) => ({ skillId: s.skillId, importance: s.importance, minProficiency: s.minProficiency })),
+  };
+}
+
+const FULL_POOL = 100_000;
+
+function tally(outcomes: { tier: MatchTier }[]) {
+  const counts = { EXACT: 0, STRONG: 0, PARTIAL: 0, STRETCH: 0 };
+  for (const o of outcomes) counts[o.tier] += 1;
+  return counts;
+}
+
+export async function liveMatch(requirementId: string, overrides: Partial<MatchConfig> = {}, limit = env.MATCH_TOP_N) {
+  const req = await prisma.requirement.findUnique({ where: { id: requirementId }, include: { skills: true } });
+  if (!req) return null;
+  const base = await getMatchConfig();
+  const cfg: MatchConfig = { ...base, ...overrides, weights: { ...base.weights, ...(overrides.weights ?? {}) } };
+  const [pool, index] = await Promise.all([loadPool(), getSkillIndex()]);
+  const all = matchRequirement(toRequirementInput(req), pool, index, cfg, FULL_POOL);
+  const counts = tally(all);
+  return {
+    requirement: req,
+    outcomes: all.slice(0, limit),
+    counts,
+    mappable: counts.EXACT + counts.STRONG + counts.PARTIAL,
+    config: cfg,
+    poolSize: pool.length,
+  };
+}
+
+/** Recompute and persist the top-N for active requirements. Called after every import. */
+export async function rematch(requirementIds?: string[]) {
+  const t0 = Date.now();
+  const cfg = await getMatchConfig();
+  const [pool, index] = await Promise.all([loadPool(true), getSkillIndex(true)]);
+  const reqs = await prisma.requirement.findMany({
+    where: requirementIds?.length ? { id: { in: requirementIds } } : { status: { in: [...ACTIVE_RGS_STATUSES] } },
+    include: { skills: true },
+  });
+  let written = 0;
+  for (const r of reqs) {
+    const country = countryForStaffing(r.workMode, r.location, r.country);
+    if (country && country !== r.country) {
+      r.country = country;
+      await prisma.requirement.update({ where: { id: r.id }, data: { country } });
+    }
+    const all = matchRequirement(toRequirementInput(r), pool, index, cfg, FULL_POOL);
+    const counts = tally(all);
+    const top = all.slice(0, env.MATCH_TOP_N);
+    await prisma.$transaction([
+      prisma.requirement.update({
+        where: { id: r.id },
+        data: { poolExact: counts.EXACT, poolStrong: counts.STRONG, poolPartial: counts.PARTIAL },
+      }),
+      prisma.matchResult.deleteMany({ where: { requirementId: r.id } }),
+      prisma.matchResult.createMany({
+        data: top.map((o, i) => ({
+          requirementId: r.id,
+          profileId: o.profileId,
+          score: o.score,
+          tier: o.tier,
+          rank: i + 1,
+          breakdown: o as unknown as Prisma.InputJsonValue,
+        })),
+      }),
+    ]);
+    written += top.length;
+  }
+  logger.info("rematch complete", { requirements: reqs.length, written, ms: Date.now() - t0 });
+  return { requirements: reqs.length, matches: written, ms: Date.now() - t0 };
+}
+
+/** Reverse match: which active RGS does this profile fit best? */
+export async function matchesForProfile(profileId: string, limit = 10) {
+  const [pool, index, cfg] = await Promise.all([loadPool(), getSkillIndex(), getMatchConfig()]);
+  const profile = pool.find((p) => p.id === profileId);
+  if (!profile) return [];
+  const reqs = await prisma.requirement.findMany({
+    where: { status: { in: [...ACTIVE_RGS_STATUSES] } },
+    include: { skills: true },
+  });
+  const results: { requirement: (typeof reqs)[number]; outcome: MatchOutcome }[] = [];
+  for (const r of reqs) {
+    const o = matchProfile(toRequirementInput(r), profile, index, { ...cfg, includeAllocated: true, includeStretch: false });
+    if (o) results.push({ requirement: r, outcome: o });
+  }
+  const tierRank: Record<MatchTier, number> = { EXACT: 0, STRONG: 1, PARTIAL: 2, STRETCH: 3 };
+  results.sort((a, b) => tierRank[a.outcome.tier] - tierRank[b.outcome.tier] || b.outcome.score - a.outcome.score);
+  return results.slice(0, limit);
+}
+
+export { rankMatches };

@@ -1,0 +1,26 @@
+{
+  "name": "ramp",
+  "private": true,
+  "version": "1.0.0",
+  "description": "RAMP — Resource Allocation & Matching Platform. RGS-driven best-fit profile matching for resource management teams.",
+  "workspaces": ["client", "server"],
+  "scripts": {
+    "dev": "concurrently -n api,web -c cyan,magenta \"npm run dev -w server\" \"npm run dev -w client\"",
+    "build": "npm run build -w server && npm run build -w client",
+    "test": "npm run test -w server",
+    "lint": "npm run lint -w server && npm run lint -w client",
+    "db:up": "docker compose up -d postgres",
+    "db:migrate": "npm run db:migrate -w server",
+    "db:deploy": "npm run db:deploy -w server",
+    "db:seed": "npm run db:seed -w server",
+    "db:reset": "npm run db:reset -w server",
+    "samples": "python3 scripts/make_samples.py",
+    "docker:up": "docker compose up --build",
+    "docker:down": "docker compose down"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.6.3"
+  },
+  "engines": { "node": ">=20" }
+}

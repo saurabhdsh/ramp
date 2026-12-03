@@ -1,0 +1,142 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { api } from "../lib/api";
+import { Card, ErrorState, MetricCard, PageHeader, PriorityBadge, Skeleton, fmtDate, Button } from "../components/ui";
+
+type Dash = {
+  metrics: {
+    activeRgs: number; openPositions: number; pool: number; bench: number; releasing: number; allocated: number; notDeployable: number;
+    rgsOpen: number; rgsInProgress: number; rgsProposed: number; offshore: number; onsite: number;
+    exactCoverage: number; p1Open: number;
+  };
+  fulfillment: { label: string; count: number }[];
+  poolStatus: { status: string; count: number }[];
+  skillGap: { skill: string; demand: number; supply: number }[];
+  atRisk: { id: string; rgsId: string; title: string; account: string | null; priority: string; open: number; best: number; fulfillable: string; startDate: string | null }[];
+  aging: { bucket: string; count: number }[];
+  pipeline: { stage: string; count: number }[];
+  lastImports: { id: string; kind: string; fileName: string; status: string; inserted: number; updated: number; failed: number; createdAt: string }[];
+};
+
+const FULFIL_COLORS: Record<string, string> = { EXACT: "var(--exact)", STRONG: "var(--strong)", PARTIAL: "var(--partial)", NONE: "#d1d1d6" };
+const FULFIL_LABEL: Record<string, string> = { EXACT: "Exact profiles available", STRONG: "Strong fits only", PARTIAL: "Partial fits only", NONE: "No fit in pool" };
+
+export function DashboardPage() {
+  const q = useQuery({ queryKey: ["dashboard"], queryFn: () => api<Dash>("/api/dashboard") });
+  if (q.isLoading) return <Skeleton className="h-96" />;
+  if (q.error) return <ErrorState error={q.error} />;
+  const d = q.data!;
+  const totalF = d.fulfillment.reduce((a, b) => a + b.count, 0) || 1;
+  const m = d.metrics;
+
+  return (
+    <div className="space-y-8">
+      <PageHeader
+        eyebrow="Operations"
+        title="Command center"
+        subtitle="Open RGS and the talent pool, taken from the sheets you imported."
+        actions={
+          <>
+            <Link to="/imports">
+              <Button variant="ghost">Import sheets</Button>
+            </Link>
+            <Link to="/ask">
+              <Button>Ask RAMP</Button>
+            </Link>
+          </>
+        }
+      />
+
+      <section className="space-y-3">
+        <h2 className="text-[13px] font-semibold">Open RGS</h2>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <Link to="/requirements" className="block"><MetricCard label="Open RGS" value={m.activeRgs} hint="Active rows on the open RGS sheet" /></Link>
+          <Link to="/requirements" className="block"><MetricCard label="Open positions" value={m.openPositions} hint="Opportunity remaining headcount" /></Link>
+          <Link to="/requirements?status=OPEN" className="block"><MetricCard label="Open" value={m.rgsOpen} hint="Requirement status: Open" /></Link>
+          <Link to="/requirements?status=SOURCING" className="block"><MetricCard label="In progress" value={m.rgsInProgress} hint="Requirement status: In Progress" /></Link>
+          <Link to="/requirements?status=PROPOSED" className="block"><MetricCard label="Proposed" value={m.rgsProposed} hint="Requirement status: Proposed" /></Link>
+          <MetricCard label="Offshore" value={m.offshore} hint="Onsite / Offshore = Offshore" />
+          <MetricCard label="Onsite" value={m.onsite} hint="Onsite / Offshore = Onsite" />
+          <MetricCard label="Pool can cover" value={`${m.exactCoverage}%`} hint="Open RGS the available pool can fill exactly" tone={m.exactCoverage >= 70 ? "good" : "warn"} />
+        </div>
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="text-[13px] font-semibold">Talent pool</h2>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+          <Link to="/profiles" className="block"><MetricCard label="Talent pool" value={m.pool} hint="People on the talent pool sheet" /></Link>
+          <Link to="/profiles?status=BENCH" className="block"><MetricCard label="Available" value={m.bench} hint="Allocation status: Unallocated" tone="good" /></Link>
+          <Link to="/profiles?status=RELEASING" className="block"><MetricCard label="Releasing" value={m.releasing} hint="Rolling off a project" /></Link>
+          <Link to="/profiles?status=ALLOCATED" className="block"><MetricCard label="Allocated" value={m.allocated} hint="Allocation status: Allocated" /></Link>
+          <MetricCard label="Not deployable" value={m.notDeployable} hint="Notice or not deployable" tone={m.notDeployable ? "warn" : undefined} />
+        </div>
+      </section>
+
+      <div className="grid gap-6 xl:grid-cols-[1.1fr_1fr]">
+        <Card title="Open RGS the talent pool can fill">
+          <div className="flex h-3 overflow-hidden rounded-full bg-[var(--bg-muted)]">
+            {d.fulfillment.map((f) => (
+              <div key={f.label} style={{ width: `${(f.count / totalF) * 100}%`, background: FULFIL_COLORS[f.label] }} title={`${f.label}: ${f.count}`} />
+            ))}
+          </div>
+          <div className="mt-4 grid grid-cols-2 gap-3">
+            {d.fulfillment.map((f) => (
+              <Link
+                key={f.label}
+                to={f.label === "EXACT" ? "/requirements?coverage=EXACT" : f.label === "NONE" ? "/requirements?coverage=NONE" : "/requirements?coverage=NO_EXACT"}
+                className="flex items-center justify-between rounded-xl border border-[var(--line)] px-4 py-3 hover:bg-[var(--bg-raised)]"
+              >
+                <span className="flex items-center gap-2 text-[13px]">
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: FULFIL_COLORS[f.label] }} />
+                  {FULFIL_LABEL[f.label]}
+                </span>
+                <span className="tabular text-xl font-semibold">{f.count}</span>
+              </Link>
+            ))}
+          </div>
+        </Card>
+
+        <Card title="Skills on open RGS vs available talent">
+          <div className="h-[330px]">
+            <ResponsiveContainer>
+              <BarChart data={d.skillGap} layout="vertical" margin={{ left: 10, right: 10 }} barGap={2}>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" horizontal={false} />
+                <XAxis type="number" tick={{ fontSize: 11, fill: "#86868b" }} />
+                <YAxis type="category" dataKey="skill" width={110} tick={{ fontSize: 11, fill: "#1d1d1f" }} />
+                <Tooltip cursor={{ fill: "rgba(0,0,0,0.03)" }} contentStyle={{ borderRadius: 12, border: "1px solid #e8e8ed", fontSize: 12 }} />
+                <Legend wrapperStyle={{ fontSize: 11 }} />
+                <Bar dataKey="demand" name="Open positions" fill="#1d1d1f" radius={[0, 4, 4, 0]} barSize={8} />
+                <Bar dataKey="supply" name="Available + releasing" fill="#0071e3" radius={[0, 4, 4, 0]} barSize={8} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      </div>
+
+      <Card title="Open RGS the pool cannot cover" actions={<Link className="text-[12px] text-[var(--accent)]" to="/requirements?coverage=NO_EXACT">View all</Link>}>
+          {d.atRisk.length ? (
+            <ul className="divide-y divide-[var(--line-soft)]">
+              {d.atRisk.map((r) => (
+                <li key={r.id}>
+                  <Link to={`/requirements/${r.id}`} className="flex items-center gap-3 py-3 hover:bg-[var(--bg-raised)]">
+                    <PriorityBadge priority={r.priority} />
+                    <span className="font-mono text-[12px] text-[var(--accent)]">{r.rgsId}</span>
+                    <span className="min-w-0 flex-1 truncate text-[13px]">
+                      {r.title} <span className="text-[var(--ink-muted)]">· {r.account}</span>
+                    </span>
+                    <span className="text-[12px] text-[var(--ink-muted)]">need by {fmtDate(r.startDate)}</span>
+                    <span className="chip" style={{ background: r.fulfillable === "NONE" ? "#fef2f2" : "#fffbeb", color: r.fulfillable === "NONE" ? "#dc2626" : "#b45309" }}>
+                      {r.fulfillable === "NONE" ? "no fit" : `best ${r.best.toFixed(0)}`}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-[13px] text-[var(--ink-muted)]">Every open RGS has an exact or strong person in the talent pool.</p>
+          )}
+      </Card>
+    </div>
+  );
+}

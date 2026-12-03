@@ -1,0 +1,358 @@
+// RAMP — Resource Allocation & Matching Platform
+// PostgreSQL is the system of record. See DATA_MODEL.md.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  SUPER_ADMIN
+  ADMIN
+  RMG_MANAGER
+  RMG_ANALYST
+  VIEWER
+}
+
+enum RequirementStatus {
+  OPEN
+  SOURCING
+  PROPOSED
+  ON_HOLD
+  FULFILLED
+  CANCELLED
+}
+
+enum Priority {
+  P1
+  P2
+  P3
+}
+
+enum SkillImportance {
+  MANDATORY
+  DESIRED
+}
+
+enum SkillSource {
+  /// skill columns of the sheet
+  SHEET
+  /// deterministic extraction from the job description
+  TEXT
+  /// LLM extraction from the job description
+  AI
+  /// edited in RAMP
+  MANUAL
+}
+
+enum AvailabilityStatus {
+  BENCH
+  RELEASING
+  ALLOCATED
+  NOTICE
+  UNAVAILABLE
+}
+
+enum MatchTier {
+  EXACT
+  STRONG
+  PARTIAL
+  STRETCH
+}
+
+enum PipelineStage {
+  SHORTLISTED
+  PROPOSED
+  INTERVIEW
+  SELECTED
+  REJECTED
+  WITHDRAWN
+}
+
+enum ImportKind {
+  RGS
+  POOL
+}
+
+enum ImportStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  COMPLETED_WITH_ERRORS
+  FAILED
+}
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  name          String
+  passwordHash  String
+  role          Role      @default(RMG_ANALYST)
+  isActive      Boolean   @default(true)
+  failedLogins  Int       @default(0)
+  lockedUntil   DateTime?
+  lastLoginAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  refreshTokens RefreshToken[]
+  imports       ImportBatch[]
+  pipelineMoves PipelineEntry[]
+  auditEvents   AuditEvent[]
+  askLogs       AskLog[]
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// Canonical skill. Every skill string from any sheet resolves to one of these.
+model Skill {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  /// lower-cased lookup key
+  key         String   @unique
+  category    String   @default("Uncategorized")
+  aliases     String[]
+  parentId    String?
+  parent      Skill?   @relation("SkillTree", fields: [parentId], references: [id])
+  children    Skill[]  @relation("SkillTree")
+  /// true when auto-created from a sheet and not yet reviewed by an admin
+  needsReview Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  relatedFrom       SkillRelation[]    @relation("RelFrom")
+  relatedTo         SkillRelation[]    @relation("RelTo")
+  requirementSkills RequirementSkill[]
+  profileSkills     ProfileSkill[]
+}
+
+/// Adjacent / transferable skills, e.g. Angular ↔ React 0.5
+model SkillRelation {
+  id      String @id @default(uuid())
+  fromId  String
+  toId    String
+  /// 0..1 — share of credit given when only the related skill is present
+  weight  Float  @default(0.5)
+  from    Skill  @relation("RelFrom", fields: [fromId], references: [id], onDelete: Cascade)
+  to      Skill  @relation("RelTo", fields: [toId], references: [id], onDelete: Cascade)
+
+  @@unique([fromId, toId])
+}
+
+/// One RGS (Resource Generation Sheet) open requirement.
+model Requirement {
+  id                 String            @id @default(uuid())
+  rgsId              String            @unique
+  title              String
+  account            String?
+  project            String?
+  businessUnit       String?
+  location           String?
+  country            String?
+  workMode           String?
+  minExperience      Float?
+  maxExperience      Float?
+  grade              String?
+  positions          Int               @default(1)
+  filled             Int               @default(0)
+  /// Full-pool fit counts (not capped by the stored top-N shortlist)
+  poolExact          Int               @default(0)
+  poolStrong         Int               @default(0)
+  poolPartial        Int               @default(0)
+  startDate          DateTime?
+  priority           Priority          @default(P2)
+  status             RequirementStatus @default(OPEN)
+  mandatorySkillsRaw String?
+  desiredSkillsRaw   String?
+  description        String?
+  /// original row exactly as it appeared in the sheet
+  raw                Json?
+  importBatchId      String?
+  importBatch        ImportBatch?      @relation(fields: [importBatchId], references: [id])
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  skills   RequirementSkill[]
+  matches  MatchResult[]
+  pipeline PipelineEntry[]
+
+  @@index([status])
+  @@index([priority])
+}
+
+model RequirementSkill {
+  id            String          @id @default(uuid())
+  requirementId String
+  skillId       String
+  importance    SkillImportance
+  source        SkillSource     @default(SHEET)
+  /// minimum proficiency 1..5 if the sheet stated one
+  minProficiency Int?
+  requirement   Requirement     @relation(fields: [requirementId], references: [id], onDelete: Cascade)
+  skill         Skill           @relation(fields: [skillId], references: [id])
+
+  @@unique([requirementId, skillId])
+}
+
+/// One employee in the deployable pool.
+model Profile {
+  id             String             @id @default(uuid())
+  employeeId     String             @unique
+  name           String
+  email          String?
+  grade          String?
+  designation    String?
+  totalExperience Float?
+  /// Upper end when the sheet gave a band such as "8-10 Yrs". Null means a single figure.
+  experienceMax   Float?
+  location       String?
+  country        String?
+  status         AvailabilityStatus @default(BENCH)
+  availableFrom  DateTime?
+  currentProject String?
+  primarySkillRaw String?
+  skillsRaw      String?
+  certifications String[]
+  summary        String?
+  raw            Json?
+  isActive       Boolean            @default(true)
+  importBatchId  String?
+  importBatch    ImportBatch?       @relation(fields: [importBatchId], references: [id])
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  skills   ProfileSkill[]
+  matches  MatchResult[]
+  pipeline PipelineEntry[]
+
+  @@index([status])
+  @@index([location])
+}
+
+model ProfileSkill {
+  id          String  @id @default(uuid())
+  profileId   String
+  skillId     String
+  /// 1..5 (3 when the sheet gives none)
+  proficiency Int     @default(3)
+  years       Float?
+  isPrimary   Boolean @default(false)
+  profile     Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  skill       Skill   @relation(fields: [skillId], references: [id])
+
+  @@unique([profileId, skillId])
+}
+
+/// Materialised top-N matches per requirement, refreshed after every import.
+model MatchResult {
+  id            String      @id @default(uuid())
+  requirementId String
+  profileId     String
+  score         Float
+  tier          MatchTier
+  rank          Int
+  breakdown     Json
+  computedAt    DateTime    @default(now())
+  requirement   Requirement @relation(fields: [requirementId], references: [id], onDelete: Cascade)
+  profile       Profile     @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([requirementId, profileId])
+  @@index([requirementId, rank])
+  @@index([profileId])
+}
+
+/// A profile moving through fulfilment for one RGS.
+model PipelineEntry {
+  id            String        @id @default(uuid())
+  requirementId String
+  profileId     String
+  stage         PipelineStage @default(SHORTLISTED)
+  scoreAtAdd    Float?
+  notes         String?
+  ownerId       String?
+  owner         User?         @relation(fields: [ownerId], references: [id])
+  requirement   Requirement   @relation(fields: [requirementId], references: [id], onDelete: Cascade)
+  profile       Profile       @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@unique([requirementId, profileId])
+  @@index([profileId])
+}
+
+model ImportBatch {
+  id          String       @id @default(uuid())
+  kind        ImportKind
+  fileName    String
+  sheetName   String?
+  status      ImportStatus @default(PENDING)
+  totalRows   Int          @default(0)
+  inserted    Int          @default(0)
+  updated     Int          @default(0)
+  failed      Int          @default(0)
+  newSkills   Int          @default(0)
+  mapping     Json?
+  errors      Json?
+  createdById String?
+  createdBy   User?        @relation(fields: [createdById], references: [id])
+  createdAt   DateTime     @default(now())
+  finishedAt  DateTime?
+
+  requirements Requirement[]
+  profiles     Profile[]
+}
+
+model AuditEvent {
+  id        String   @id @default(uuid())
+  actorId   String?
+  actor     User?    @relation(fields: [actorId], references: [id])
+  action    String
+  entity    String
+  entityId  String?
+  meta      Json?
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+}
+
+/// Every Ask RAMP question, the intent it resolved to, and the IDs it returned.
+model AskLog {
+  id          String   @id @default(uuid())
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id])
+  question    String
+  intent      Json
+  answer      String
+  profileIds  String[]
+  rgsIds      String[]
+  provider    String
+  latencyMs   Int
+  inputTokens  Int     @default(0)
+  outputTokens Int     @default(0)
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}

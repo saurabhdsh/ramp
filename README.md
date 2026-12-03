@@ -1,0 +1,81 @@
+# RAMP — Resource Allocation & Matching Platform
+
+An enterprise platform for resource management (RMG) teams. Load the **RGS sheet** (open requirements) and the **talent pool sheet** (bench, releasing and allocated people). RAMP then answers one question per RGS: **which profiles in our pool fulfil this RGS, exactly, and why?**
+
+Built in the same stack and visual language as SEAL: Vite + React + Tailwind on the front, Express + Prisma + PostgreSQL behind it, and an optional LLM through the same provider pattern.
+
+```
+client/    Vite + React 18 + TypeScript SPA (SEAL design tokens)
+server/    Express API, Prisma 7 (Rust-free, pg driver adapter), matching engine, Excel ingestion
+samples/   RGS_Open_Requirements_Sample.xlsx, Talent_Pool_Sample.xlsx
+scripts/   make_samples.py — regenerates the sample sheets
+docs/      MATCHING.md — the scoring model in detail
+```
+
+See [`ARCHITECTURE.md`](ARCHITECTURE.md), [`DATA_MODEL.md`](DATA_MODEL.md) and [`docs/MATCHING.md`](docs/MATCHING.md).
+
+## What it does
+
+| Capability | Where |
+|---|---|
+| Import RGS / pool Excel. The header row is auto-detected under report banners, columns are mapped through aliases with a preview you can override, and every row is validated | **Imports** |
+| Skill normalisation: "SpringBoot", "K8s", "ReactJS (5 yrs)", "Java - Expert" become canonical skills with proficiency | Taxonomy + importer |
+| Live ranking of the whole pool for an RGS: Exact / Strong / Partial tiers with a per-component explanation | **Requirement → match workbench** |
+| Ask in plain English: "exact profiles for RGS 4519209", "bench Kafka people in Pune 5+ yrs", "best RGS for employee 2001595", "which RGS have no fit?" | **Ask RAMP** (and the header bar) |
+| Shortlist → Propose → Interview → Select pipeline with conflict guards (nobody is selected twice) | Workbench, **Pipeline** |
+| Portfolio allocation: assigns contested people across RGS by fit × priority | **Allocation planner** |
+| Demand vs supply per skill, shortage skills, upskilling feeders | **Skill demand & supply** |
+| Excel export of the ranked shortlist for an RGS (for the account / DM) | Workbench → Export |
+| RBAC, audit log, versioned imports, tunable scoring policy | **Users, Audit, Matching settings** |
+
+## Run with Docker (recommended)
+
+```bash
+cp .env.example .env          # set JWT secrets; optionally AI_PROVIDER + keys
+docker compose up --build
+```
+
+Open **http://localhost:3100**. Port 3100 is used so RAMP can run next to SEAL on 3000. On first boot the API applies migrations, seeds users and the skill taxonomy, and (with `SEED_SAMPLE_DATA=true`) imports the two sample sheets.
+
+## Run locally
+
+```bash
+npm install                   # postinstall runs prisma generate
+cp .env.example server/.env   # point DATABASE_URL at a local Postgres 16
+npm run db:up                 # or use your own Postgres
+npm run db:deploy             # apply migrations
+npm run db:seed
+npm run dev                   # API :4100, web :5173
+npm test                      # engine + parser unit tests
+```
+
+## Seed accounts
+
+| Role | Username | Password |
+|---|---|---|
+| Super admin | `admin` | `Ramp@12345` (from `SEED_SUPERADMIN_PASSWORD`) |
+| RMG manager | `rmg.manager` | `Manager@12345` |
+| RMG analyst | `rmg.analyst` | `Analyst@12345` |
+| Viewer (delivery) | `delivery.viewer` | `Viewer@12345` |
+
+Change all of these before sharing the instance.
+
+## Input sheets
+
+The RGS and pool exports differ by account and month, so RAMP doesn't require a fixed layout. Download a template from the Imports page, or use your own export. These are recognised (aliases in `server/src/services/ingest/columns.ts`):
+
+**RGS sheet** needs **RGS ID** and benefits from: Role/Title, Customer, Project, ISU/BU, Primary skill, Mandatory skills, Good-to-have skills, Experience ("5-8", "8+"), Grade ("C2/C3A"), Location, Country, Onsite/Offshore, No. of positions, Required by, Priority, RGS status and Job description. If the skill columns are empty, skills are extracted from the JD, with "nice to have" sentences treated as desired.
+
+**Talent pool sheet** needs **Employee ID** and **Name**, and benefits from: Grade, Designation, Total experience ("6.5" or "6y 6m"), Base location, Allocation status (Bench / Releasing / Allocated / Notice…), Release date, Current project, Primary skill, Secondary skills, Certifications and Profile summary. Importing with "Full snapshot" deactivates people missing from the file.
+
+Re-importing either sheet upserts by ID and re-matches every active RGS.
+
+## AI
+
+`AI_PROVIDER=none` (the default) is fully functional. Ask RAMP uses a rule-based intent parser, and every answer is composed from engine output. With `openai` (including Azure OpenAI through `OPENAI_BASE_URL`) or `anthropic`, the LLM adds:
+
+1. Skill extraction from JD-only RGS rows
+2. Better intent parsing for free-form questions
+3. A recruiter-style rationale and recommendation on the workbench, plus a narrative answer in Ask RAMP
+
+The LLM never ranks or selects people. It only sees candidates the engine already returned. Any answer that cites an employee or RGS ID outside that set is discarded in favour of the deterministic answer. Sheet text is passed as delimited data with an instruction not to follow anything inside it.

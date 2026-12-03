@@ -1,0 +1,7 @@
+-- AlterTable
+ALTER TABLE "Requirement" ADD COLUMN "poolExact" INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE "Requirement" ADD COLUMN "poolStrong" INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE "Requirement" ADD COLUMN "poolPartial" INTEGER NOT NULL DEFAULT 0;
+
+-- AlterTable
+ALTER TABLE "Profile" ADD COLUMN "experienceMax" DOUBLE PRECISION;

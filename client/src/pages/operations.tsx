@@ -1,0 +1,618 @@
+import { useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { FileSpreadsheet, Upload } from "lucide-react";
+import { api, downloadFile } from "../lib/api";
+import type { Tier } from "../lib/types";
+import {
+  Button, Card, EmptyState, ErrorState, MetricCard, PageHeader, PriorityBadge, ScoreBar, Skeleton, TierBadge, Toggle, inputClass, selectClass, td, th,
+} from "../components/ui";
+
+/* ── Allocation planner ───────────────────────────────────────────── */
+
+type Plan = {
+  assignments: {
+    requirementId: string; rgsId: string; title: string; priority: string; openSlots: number; unfilled: number; reason?: string;
+    picks: { profileId: string; employeeId: string; name: string; location: string | null; status: string; score: number; tier: Tier; contested: number }[];
+  }[];
+  summary: { requirements: number; slots: number; filled: number; exact: number; contested: number; avgScore: number; people: number };
+};
+
+export function AllocationPage() {
+  const qc = useQueryClient();
+  const [minTier, setMinTier] = useState<"EXACT" | "STRONG" | "PARTIAL">("STRONG");
+  const [run, setRun] = useState(0);
+  const plan = useQuery({ queryKey: ["plan", minTier, run], queryFn: () => api<Plan>(`/api/allocation/plan?minTier=${minTier}`), enabled: run > 0 });
+  const [excluded, setExcluded] = useState<Set<string>>(new Set());
+  const apply = useMutation({
+    mutationFn: () => {
+      const picks = (plan.data?.assignments ?? []).flatMap((a) =>
+        a.picks.filter((p) => !excluded.has(`${a.requirementId}:${p.profileId}`)).map((p) => ({ requirementId: a.requirementId, profileId: p.profileId, score: p.score })),
+      );
+      return api<{ created: number; skipped: number }>("/api/allocation/apply", { method: "POST", body: JSON.stringify({ picks }) });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries();
+    },
+  });
+  const selectedCount = useMemo(
+    () => (plan.data?.assignments ?? []).reduce((s, a) => s + a.picks.filter((p) => !excluded.has(`${a.requirementId}:${p.profileId}`)).length, 0),
+    [plan.data, excluded],
+  );
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Fulfilment"
+        title="Allocation planner"
+        subtitle="Each person is assigned once. Open seats on a P1 are filled before a P2, and an exact fit is chosen before a strong one. The whole talent pool is considered."
+        actions={
+          <>
+            <select className={selectClass + " w-52"} value={minTier} onChange={(e) => setMinTier(e.target.value as never)}>
+              <option value="EXACT">Exact profiles only</option>
+              <option value="STRONG">Exact + strong</option>
+              <option value="PARTIAL">Exact + strong + partial</option>
+            </select>
+            <Button onClick={() => setRun((r) => r + 1)} disabled={plan.isFetching}>
+              {plan.isFetching ? "Planning…" : "Run planner"}
+            </Button>
+          </>
+        }
+      />
+      {!run && <EmptyState title="Plan the whole open portfolio in one pass" body="Run the planner to propose one profile per open position across every active RGS. Nothing changes until you apply the plan." />}
+      {plan.error && <ErrorState error={plan.error} />}
+      {plan.data && (
+        <>
+          <div className="grid gap-4 md:grid-cols-3 xl:grid-cols-6">
+            <MetricCard label="RGS planned" value={plan.data.summary.requirements} />
+            <MetricCard label="Open slots" value={plan.data.summary.slots} />
+            <MetricCard label="Filled by plan" value={plan.data.summary.filled} tone={plan.data.summary.filled >= plan.data.summary.slots ? "good" : "warn"} />
+            <MetricCard label="Exact picks" value={plan.data.summary.exact} tone="good" />
+            <MetricCard label="Contested picks" value={plan.data.summary.contested} hint="person fitted 2+ RGS" />
+            <MetricCard label="Average fit" value={plan.data.summary.avgScore} hint={`of ${plan.data.summary.people} in the pool`} />
+          </div>
+          <div className="flex items-center justify-between rounded-2xl border border-[var(--line)] bg-[var(--bg-raised)] px-4 py-3">
+            <div className="text-[13px]">
+                {apply.data ? (
+                <span className="text-emerald-700">
+                  {apply.data.created} people shortlisted{apply.data.skipped ? `, ${apply.data.skipped} already in a pipeline` : ""}.
+                </span>
+              ) : (
+                <>
+                  <span className="font-semibold">{selectedCount}</span> picks selected. Applying shortlists each person on one RGS. People already in a pipeline are left as they are.
+                </>
+              )}
+            </div>
+            <Button onClick={() => apply.mutate()} disabled={apply.isPending || !selectedCount || Boolean(apply.data)}>
+              {apply.isPending ? "Applying…" : "Apply plan"}
+            </Button>
+          </div>
+          <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-white">
+            <table className="w-full">
+              <thead className="border-b border-[var(--line)] bg-[var(--bg-raised)]">
+                <tr>
+                  <th className={th}>RGS</th>
+                  <th className={th}>Slots</th>
+                  <th className={th}>Planned profiles</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--line-soft)]">
+                {plan.data.assignments.map((a) => (
+                  <tr key={a.requirementId}>
+                    <td className={td + " w-[34%]"}>
+                      <div className="flex items-center gap-2">
+                        <PriorityBadge priority={a.priority} />
+                        <Link className="font-mono font-semibold text-[var(--accent)]" to={`/requirements/${a.requirementId}`}>
+                          {a.rgsId}
+                        </Link>
+                      </div>
+                      <div className="mt-0.5">{a.title}</div>
+                    </td>
+                    <td className={td + " tabular"}>
+                      {a.picks.length}/{a.openSlots}
+                      {a.unfilled > 0 && <div className="mt-1 max-w-[180px] text-[11px] text-amber-700">{a.reason}</div>}
+                    </td>
+                    <td className={td}>
+                      <div className="space-y-1.5">
+                        {a.picks.map((p) => {
+                          const key = `${a.requirementId}:${p.profileId}`;
+                          return (
+                            <div key={key} className="flex items-center gap-3">
+                              <Toggle
+                                checked={!excluded.has(key)}
+                                onChange={(v) =>
+                                  setExcluded((s) => {
+                                    const n = new Set(s);
+                                    v ? n.delete(key) : n.add(key);
+                                    return n;
+                                  })
+                                }
+                                label=""
+                              />
+                              <Link to={`/profiles/${p.profileId}`} className="w-56 truncate font-medium hover:text-[var(--accent)]">
+                                {p.name} <span className="font-mono text-[11px] text-[var(--ink-muted)]">{p.employeeId}</span>
+                                {p.location && <span className="block truncate text-[11px] font-normal text-[var(--ink-muted)]">{p.location}</span>}
+                              </Link>
+                              <ScoreBar score={p.score} tier={p.tier} width={60} />
+                              <TierBadge tier={p.tier} />
+                              {p.status !== "BENCH" && (
+                                <span className="chip bg-[var(--bg-muted)] text-[var(--ink-muted)]">
+                                  {p.status === "RELEASING" ? "Releasing" : p.status === "ALLOCATED" ? "Rolls off in window" : p.status}
+                                </span>
+                              )}
+                              {p.contested > 1 && <span className="chip bg-[var(--bg-muted)] text-[var(--ink-muted)]">fits {p.contested} RGS</span>}
+                            </div>
+                          );
+                        })}
+                        {!a.picks.length && <span className="text-[12px] text-[var(--ink-faint)]">—</span>}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ── Skill demand & supply ─────────────────────────────────────────── */
+
+type Insights = {
+  openSeats: number;
+  rows: { skillId: string; name: string; category: string; demand: number; wanted: number; rgs: number; supply: number; allocated: number; gap: number }[];
+  upskill: { skill: string; gap: number; feeders: { name: string; weight: number; bench: number }[] }[];
+};
+
+export function InsightsPage() {
+  const [qtext, setQtext] = useState("");
+  const q = useQuery({ queryKey: ["insights"], queryFn: () => api<Insights>("/api/skills/insights") });
+  if (q.isLoading) return <Skeleton className="h-96" />;
+  if (q.error) return <ErrorState error={q.error} />;
+  const d = q.data!;
+  const demanded = d.rows.filter((r) => r.demand > 0);
+  const shortages = demanded.filter((r) => r.gap > 0);
+  const widest = shortages[0];
+  const needle = qtext.trim().toLowerCase();
+  const table = needle ? d.rows.filter((r) => r.name.toLowerCase().includes(needle) || r.category.toLowerCase().includes(needle)) : d.rows;
+  const chart = [...shortages].sort((a, b) => b.gap - a.gap).slice(0, 12);
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Intelligence"
+        title="Skill demand & supply"
+        subtitle="Mandatory skills on open RGS, against people who are available or releasing. A seat that asks for several skills is counted under each one, so the gaps are not added into a seat total."
+      />
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        <MetricCard label="Open seats" value={d.openSeats} hint="Opportunity remaining headcount" />
+        <MetricCard label="Skills on open RGS" value={demanded.length} hint="Mandatory skills" />
+        <MetricCard label="Short of people" value={shortages.length} tone={shortages.length ? "warn" : "good"} hint="Available people are fewer than the seats asking" />
+        <MetricCard label="Widest gap" value={widest ? widest.gap : 0} tone={widest ? "bad" : "good"} hint={widest ? `${widest.name} · more seats than available people` : "Available people cover every skill"} />
+      </div>
+      <div className="grid gap-6 xl:grid-cols-[1.3fr_1fr]">
+        <Card title="Demand vs supply">
+          <div className="h-[420px] w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={chart} margin={{ bottom: 64, left: 0, right: 8 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" vertical={false} />
+                <XAxis dataKey="name" tick={{ fontSize: 11, fill: "#1d1d1f" }} angle={-35} textAnchor="end" interval={0} />
+                <YAxis tick={{ fontSize: 11, fill: "#86868b" }} />
+                <Tooltip contentStyle={{ borderRadius: 12, border: "1px solid #e8e8ed", fontSize: 12 }} />
+                <Legend verticalAlign="top" wrapperStyle={{ fontSize: 11 }} />
+                <Bar dataKey="demand" name="Seats asking" fill="#1d1d1f" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="supply" name="Available people" fill="#0071e3" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+        <Card title="Upskilling levers for shortages">
+          {d.upskill.length ? (
+            <ul className="space-y-3">
+              {d.upskill.map((u) => (
+                <li key={u.skill} className="rounded-xl border border-[var(--line)] p-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[13px] font-semibold">{u.skill}</span>
+                    <span className="chip bg-red-50 text-red-600">short by {u.gap}</span>
+                  </div>
+                  <div className="mt-1.5 text-[12px] text-[var(--ink-muted)]">
+                    {u.feeders.length
+                      ? u.feeders.map((f) => `${f.bench} on bench with ${f.name} (${Math.round(f.weight * 100)}% transferable)`).join(" · ")
+                      : "No adjacent skill on bench — external hiring candidate."}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-[13px] text-[var(--ink-muted)]">No shortages — supply covers every demanded skill.</p>
+          )}
+        </Card>
+      </div>
+      <input className={inputClass + " w-full max-w-md"} placeholder="Search a skill or category…" value={qtext} onChange={(e) => setQtext(e.target.value)} />
+      <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-white">
+        <table className="w-full">
+          <thead className="border-b border-[var(--line)] bg-[var(--bg-raised)]">
+            <tr>
+              <th className={th}>Skill</th>
+              <th className={th}>Category</th>
+              <th className={th}>Open RGS</th>
+              <th className={th}>Seats asking</th>
+              <th className={th}>Also listed</th>
+              <th className={th}>Available</th>
+              <th className={th}>Allocated</th>
+              <th className={th}>Gap</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[var(--line-soft)]">
+            {table.map((r) => (
+              <tr key={r.skillId} className="table-row">
+                <td className={td + " font-medium"}>
+                  <Link to={`/profiles?skill=${encodeURIComponent(r.name)}`} className="hover:text-[var(--accent)]">
+                    {r.name}
+                  </Link>
+                </td>
+                <td className={td + " text-[var(--ink-muted)]"}>{r.category}</td>
+                <td className={td + " tabular"}>{r.rgs}</td>
+                <td className={td + " tabular"}>{r.demand}</td>
+                <td className={td + " tabular text-[var(--ink-muted)]"}>{r.wanted || "—"}</td>
+                <td className={td + " tabular"}>{r.supply}</td>
+                <td className={td + " tabular text-[var(--ink-muted)]"}>{r.allocated}</td>
+                <td className={td + " tabular font-semibold"} style={{ color: r.gap > 0 ? "#dc2626" : "var(--exact)" }}>
+                  {r.gap > 0 ? `−${r.gap}` : `+${-r.gap}`}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+/* ── Imports ───────────────────────────────────────────────────────── */
+
+type Preview = {
+  kind: "RGS" | "POOL"; sheetName: string; sheetNames: string[]; headerRow: number; headers: string[]; totalRows: number;
+  sample: (string | number | boolean | null)[][]; fields: { field: string; label: string; required: boolean }[];
+  mapping: Record<string, number | null>; missingRequired: string[]; unknownSkills: { token: string; count: number }[];
+};
+type ImportResult = {
+  batch: { id: string; status: string; totalRows: number; inserted: number; updated: number; failed: number; newSkills: number; errors: { row: number; key?: string; message: string }[] | null };
+  deactivated: number;
+  rematch: { requirements: number; matches: number; ms: number } | null;
+};
+type Batch = { id: string; kind: string; fileName: string; sheetName: string | null; status: string; totalRows: number; inserted: number; updated: number; failed: number; newSkills: number; createdAt: string; createdBy: { name: string } | null };
+
+function ImportWizard({ kind, onDone }: { kind: "RGS" | "POOL"; onDone: () => void }) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [mapping, setMapping] = useState<Record<string, number | null>>({});
+  const [sheet, setSheet] = useState<string | undefined>();
+  const [replaceMode, setReplaceMode] = useState(false);
+  const [result, setResult] = useState<ImportResult | null>(null);
+
+  const doPreview = useMutation({
+    mutationFn: async (args: { f: File; sheetName?: string }) => {
+      const fd = new FormData();
+      fd.append("kind", kind);
+      fd.append("file", args.f);
+      if (args.sheetName) fd.append("sheetName", args.sheetName);
+      return api<Preview>("/api/imports/preview", { method: "POST", body: fd });
+    },
+    onSuccess: (p) => {
+      setPreview(p);
+      setMapping(p.mapping);
+      setSheet(p.sheetName);
+      setResult(null);
+    },
+  });
+  const commit = useMutation({
+    mutationFn: async () => {
+      const fd = new FormData();
+      fd.append("kind", kind);
+      fd.append("file", file!);
+      fd.append("mapping", JSON.stringify(mapping));
+      if (sheet) fd.append("sheetName", sheet);
+      fd.append("replaceMode", String(replaceMode));
+      return api<ImportResult>("/api/imports/commit", { method: "POST", body: fd });
+    },
+    onSuccess: (r) => {
+      setResult(r);
+      onDone();
+    },
+  });
+  const pick = (f: File | undefined) => {
+    if (!f) return;
+    setFile(f);
+    doPreview.mutate({ f });
+  };
+  const missing = preview?.fields.filter((f) => f.required && (mapping[f.field] === null || mapping[f.field] === undefined)) ?? [];
+  const title = kind === "RGS" ? "RGS sheet (open requirements)" : "Talent pool sheet (bench / releasing / allocated)";
+
+  return (
+    <Card
+      title={
+        <span className="flex items-center gap-2">
+          <FileSpreadsheet size={15} /> {title}
+        </span>
+      }
+      actions={
+        <button className="text-[12px] text-[var(--accent)]" onClick={() => downloadFile(`/api/imports/template/${kind}`, `RAMP_${kind}_template.xlsx`)}>
+          Template
+        </button>
+      }
+    >
+      <div
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          pick(e.dataTransfer.files[0]);
+        }}
+        onClick={() => fileRef.current?.click()}
+        className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-[var(--line)] bg-[var(--bg-raised)] px-4 py-8 text-center hover:border-[var(--accent)]"
+      >
+        <Upload size={18} className="text-[var(--ink-muted)]" />
+        <div className="mt-2 text-[13px] font-medium">{file ? file.name : "Drop .xlsx or .csv here, or click to choose"}</div>
+        <div className="mt-1 text-[11px] text-[var(--ink-muted)]">
+          The file name does not matter. If these columns are on any sheet, that sheet is selected. Re-importing updates existing {kind === "RGS" ? "RGS IDs" : "employee IDs"}.
+        </div>
+        <input ref={fileRef} type="file" accept=".xlsx,.xlsm,.csv" hidden onChange={(e) => pick(e.target.files?.[0])} />
+      </div>
+      {doPreview.isPending && <div className="mt-3 text-[12px] text-[var(--ink-muted)]">Reading workbook…</div>}
+      {doPreview.error && <div className="mt-3"><ErrorState error={doPreview.error} /></div>}
+
+      {preview && !result && (
+        <div className="rise mt-4 space-y-4">
+          <div className="flex flex-wrap items-center gap-3 text-[12px] text-[var(--ink-muted)]">
+            <span>
+              Sheet
+              <select
+                className="ml-2 rounded-md border border-[var(--line)] px-2 py-1 text-[12px] text-[var(--ink)]"
+                value={sheet}
+                onChange={(e) => {
+                  setSheet(e.target.value);
+                  doPreview.mutate({ f: file!, sheetName: e.target.value });
+                }}
+              >
+                {preview.sheetNames.map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+            </span>
+            <span>Header on row {preview.headerRow}</span>
+            <span className="font-semibold text-[var(--ink)]">{preview.totalRows} rows</span>
+            <span>Every data row is imported. There is no row cap.</span>
+          </div>
+          {(kind === "RGS" || kind === "POOL") && (
+            <div className="grid gap-3 md:grid-cols-3">
+              {(kind === "RGS"
+                ? ([
+                    ["primarySkill", "Primary Competency Proficiency Details"],
+                    ["mandatorySkills", "Microskill Proficiency Dtls"],
+                    ["desiredSkills", "Secondary Competency"],
+                  ] as const)
+                : ([
+                    ["primarySkill", "Primary Competency"],
+                    ["secondarySkills", "Secondary Competency"],
+                    ["certifications", "Assessed & Trained"],
+                  ] as const)
+              ).map(([field, column]) => {
+                const f = preview.fields.find((x) => x.field === field);
+                if (!f) return null;
+                const selected = mapping[field];
+                const header = selected === null || selected === undefined ? "" : preview.headers[selected] ?? "";
+                return (
+                  <div key={field} className="rounded-xl border border-[var(--line)] bg-white p-3">
+                    <div className="text-[13px] font-semibold">{f.label}</div>
+                    <div className="mt-0.5 text-[11px] text-[var(--ink-muted)]">{column}</div>
+                    <select
+                      className={`mt-2 w-full rounded-md border px-2 py-1 text-[12px] ${selected === null || selected === undefined ? "border-[var(--line)] text-[var(--ink-faint)]" : "border-[#c3daf8] bg-[#f3f8fe]"}`}
+                      value={selected ?? ""}
+                      onChange={(e) => setMapping({ ...mapping, [field]: e.target.value === "" ? null : Number(e.target.value) })}
+                    >
+                      <option value="">— not in sheet —</option>
+                      {preview.headers.map((h, i) => (
+                        <option key={i} value={i}>
+                          {h}
+                        </option>
+                      ))}
+                    </select>
+                    <div className={`mt-2 text-[11px] ${header === column ? "font-medium text-emerald-700" : "text-[var(--ink-faint)]"}`}>
+                      {header ? (header === column ? "Mapped" : `Using “${header}”`) : "Not mapped"}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <div>
+            <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--ink-muted)]">Column mapping</div>
+            <div className="grid gap-2 md:grid-cols-2">
+              {preview.fields.filter((f) => {
+                const lifted = kind === "RGS" ? ["primarySkill", "mandatorySkills", "desiredSkills"] : kind === "POOL" ? ["primarySkill", "secondarySkills", "certifications"] : [];
+                return !lifted.includes(f.field);
+              }).map((f) => (
+                <label key={f.field} className="flex items-center gap-2 text-[12px]">
+                  <span className="w-36 shrink-0">
+                    {f.label}
+                    {f.required && <span className="text-red-500"> *</span>}
+                  </span>
+                  <select
+                    className={`w-full rounded-md border px-2 py-1 text-[12px] ${mapping[f.field] === null ? "border-[var(--line)] text-[var(--ink-faint)]" : "border-[#c3daf8] bg-[#f3f8fe]"}`}
+                    value={mapping[f.field] ?? ""}
+                    onChange={(e) => setMapping({ ...mapping, [f.field]: e.target.value === "" ? null : Number(e.target.value) })}
+                  >
+                    <option value="">— not in sheet —</option>
+                    {preview.headers.map((h, i) => (
+                      <option key={i} value={i}>
+                        {h}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+            </div>
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-[var(--line)]">
+            <table className="w-full text-[11px]">
+              <thead className="bg-[var(--bg-raised)]">
+                <tr>
+                  {preview.headers.map((h, i) => (
+                    <th key={i} className="whitespace-nowrap px-2 py-1.5 text-left font-semibold text-[var(--ink-muted)]">
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {preview.sample.slice(0, 4).map((r, i) => (
+                  <tr key={i} className="border-t border-[var(--line-soft)]">
+                    {preview.headers.map((_, j) => (
+                      <td key={j} className="max-w-[200px] truncate whitespace-nowrap px-2 py-1.5">
+                        {String(r[j] ?? "")}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {preview.unknownSkills.length > 0 && (
+            <div className="rounded-xl bg-amber-50 p-3 text-[12px] text-amber-800">
+              <span className="font-semibold">New skills not in the taxonomy</span> — they will be created and flagged for review:{" "}
+              {preview.unknownSkills.slice(0, 15).map((u) => `${u.token} (${u.count})`).join(", ")}
+            </div>
+          )}
+          {kind === "POOL" && (
+            <Toggle checked={replaceMode} onChange={setReplaceMode} label="Full snapshot — mark profiles missing from this file inactive" />
+          )}
+          {missing.length > 0 && <div className="text-[12px] text-red-600">Map the required column(s): {missing.map((m) => m.label).join(", ")}</div>}
+          <div className="flex gap-2">
+            <Button onClick={() => commit.mutate()} disabled={commit.isPending || missing.length > 0}>
+              {commit.isPending ? "Importing & matching…" : `Import ${preview.totalRows} rows`}
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setPreview(null);
+                setFile(null);
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+          {commit.error && <ErrorState error={commit.error} />}
+        </div>
+      )}
+
+      {result && (
+        <div className="rise mt-4 space-y-3">
+          <div className="grid grid-cols-4 gap-2">
+            {[
+              ["Inserted", result.batch.inserted],
+              ["Updated", result.batch.updated],
+              ["Failed", result.batch.failed],
+              ["New skills", result.batch.newSkills],
+            ].map(([k, v]) => (
+              <div key={k} className="rounded-xl bg-[var(--bg-muted)] p-3">
+                <div className="text-[11px] text-[var(--ink-muted)]">{k}</div>
+                <div className="tabular text-xl font-semibold">{v}</div>
+              </div>
+            ))}
+          </div>
+          {result.rematch && (
+            <div className="text-[12px] text-emerald-700">
+              Re-matched {result.rematch.requirements} active RGS → {result.rematch.matches} ranked matches in {result.rematch.ms} ms.
+              {result.deactivated ? ` ${result.deactivated} profiles marked inactive.` : ""}
+            </div>
+          )}
+          {result.batch.errors && result.batch.errors.length > 0 && (
+            <div className="max-h-48 overflow-y-auto rounded-xl border border-red-200 bg-red-50 p-3 text-[12px] text-red-700">
+              {result.batch.errors.slice(0, 50).map((e, i) => (
+                <div key={i}>
+                  Row {e.row}
+                  {e.key ? ` (${e.key})` : ""}: {e.message}
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="flex gap-2">
+            <Link to={kind === "RGS" ? "/requirements" : "/profiles"}>
+              <Button>{kind === "RGS" ? "View requirements" : "View talent pool"}</Button>
+            </Link>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setResult(null);
+                setPreview(null);
+                setFile(null);
+              }}
+            >
+              Import another
+            </Button>
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+export function ImportsPage() {
+  const qc = useQueryClient();
+  const history = useQuery({ queryKey: ["imports"], queryFn: () => api<Batch[]>("/api/imports") });
+  const done = () => qc.invalidateQueries();
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Data"
+        title="Imports"
+        subtitle="Load the RGS sheet and the talent pool. Every import is versioned, validated row by row, and triggers a full re-match."
+      />
+      <div className="grid gap-6 xl:grid-cols-2">
+        <ImportWizard kind="RGS" onDone={done} />
+        <ImportWizard kind="POOL" onDone={done} />
+      </div>
+      <Card title="Import history">
+        {history.isLoading ? (
+          <Skeleton className="h-32" />
+        ) : (
+          <table className="w-full">
+            <thead className="border-b border-[var(--line)]">
+              <tr>
+                <th className={th}>When</th>
+                <th className={th}>Type</th>
+                <th className={th}>File</th>
+                <th className={th}>Rows</th>
+                <th className={th}>Result</th>
+                <th className={th}>By</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--line-soft)]">
+              {history.data?.map((b) => (
+                <tr key={b.id}>
+                  <td className={td}>{new Date(b.createdAt).toLocaleString()}</td>
+                  <td className={td}>
+                    <span className="rounded bg-[var(--bg-muted)] px-1.5 py-0.5 font-mono text-[11px]">{b.kind}</span>
+                  </td>
+                  <td className={td}>
+                    {b.fileName}
+                    {b.sheetName && <span className="text-[var(--ink-muted)]"> · {b.sheetName}</span>}
+                  </td>
+                  <td className={td + " tabular"}>{b.totalRows}</td>
+                  <td className={td + " tabular"}>
+                    +{b.inserted} ~{b.updated} {b.failed > 0 && <span className="text-red-600">✗{b.failed}</span>} {b.newSkills > 0 && <span className="text-amber-700">· {b.newSkills} new skills</span>}
+                  </td>
+                  <td className={td}>{b.createdBy?.name ?? "system"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {!history.isLoading && !history.data?.length && <p className="text-[13px] text-[var(--ink-muted)]">No imports yet.</p>}
+      </Card>
+    </div>
+  );
+}
