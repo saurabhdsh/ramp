@@ -281,6 +281,7 @@ type Preview = {
 type ImportResult = {
   batch: { id: string; status: string; totalRows: number; inserted: number; updated: number; failed: number; newSkills: number; errors: { row: number; key?: string; message: string }[] | null };
   deactivated: number;
+  closed: number;
   rematch: { requirements: number; matches: number; ms: number } | null;
 };
 type Batch = { id: string; kind: string; fileName: string; sheetName: string | null; status: string; totalRows: number; inserted: number; updated: number; failed: number; newSkills: number; createdAt: string; createdBy: { name: string } | null };
@@ -291,7 +292,6 @@ function ImportWizard({ kind, onDone }: { kind: "RGS" | "POOL"; onDone: () => vo
   const [preview, setPreview] = useState<Preview | null>(null);
   const [mapping, setMapping] = useState<Record<string, number | null>>({});
   const [sheet, setSheet] = useState<string | undefined>();
-  const [replaceMode, setReplaceMode] = useState(false);
   const [result, setResult] = useState<ImportResult | null>(null);
 
   const doPreview = useMutation({
@@ -316,7 +316,7 @@ function ImportWizard({ kind, onDone }: { kind: "RGS" | "POOL"; onDone: () => vo
       fd.append("file", file!);
       fd.append("mapping", JSON.stringify(mapping));
       if (sheet) fd.append("sheetName", sheet);
-      fd.append("replaceMode", String(replaceMode));
+      fd.append("replaceMode", "true");
       return api<ImportResult>("/api/imports/commit", { method: "POST", body: fd });
     },
     onSuccess: (r) => {
@@ -357,7 +357,7 @@ function ImportWizard({ kind, onDone }: { kind: "RGS" | "POOL"; onDone: () => vo
         <Upload size={18} className="text-[var(--ink-muted)]" />
         <div className="mt-2 text-[13px] font-medium">{file ? file.name : "Drop .xlsx or .csv here, or click to choose"}</div>
         <div className="mt-1 text-[11px] text-[var(--ink-muted)]">
-          The file name does not matter. If these columns are on any sheet, that sheet is selected. Re-importing updates existing {kind === "RGS" ? "RGS IDs" : "employee IDs"}.
+          The file name does not matter. This file becomes the current {kind === "RGS" ? "open RGS book" : "talent pool"}. Rows already in RAMP are updated by {kind === "RGS" ? "RGS ID" : "employee ID"}. {kind === "RGS" ? "Open RGS that are not in the file are closed and drop out of the counts." : "People who are not in the file drop out of the pool, so sample rows cannot add to your numbers."}
         </div>
         <input ref={fileRef} type="file" accept=".xlsx,.xlsm,.csv" hidden onChange={(e) => pick(e.target.files?.[0])} />
       </div>
@@ -486,9 +486,6 @@ function ImportWizard({ kind, onDone }: { kind: "RGS" | "POOL"; onDone: () => vo
               {preview.unknownSkills.slice(0, 15).map((u) => `${u.token} (${u.count})`).join(", ")}
             </div>
           )}
-          {kind === "POOL" && (
-            <Toggle checked={replaceMode} onChange={setReplaceMode} label="Full snapshot — mark profiles missing from this file inactive" />
-          )}
           {missing.length > 0 && <div className="text-[12px] text-red-600">Map the required column(s): {missing.map((m) => m.label).join(", ")}</div>}
           <div className="flex gap-2">
             <Button onClick={() => commit.mutate()} disabled={commit.isPending || missing.length > 0}>
@@ -526,7 +523,8 @@ function ImportWizard({ kind, onDone }: { kind: "RGS" | "POOL"; onDone: () => vo
           {result.rematch && (
             <div className="text-[12px] text-emerald-700">
               Re-matched {result.rematch.requirements} active RGS → {result.rematch.matches} ranked matches in {result.rematch.ms} ms.
-              {result.deactivated ? ` ${result.deactivated} profiles marked inactive.` : ""}
+              {result.closed ? ` ${result.closed} RGS were not in this file and are no longer counted as open.` : ""}
+              {result.deactivated ? ` ${result.deactivated} people were not in this file and are no longer in the pool.` : ""}
             </div>
           )}
           {result.batch.errors && result.batch.errors.length > 0 && (
@@ -569,7 +567,7 @@ export function ImportsPage() {
       <PageHeader
         eyebrow="Data"
         title="Imports"
-        subtitle="Load the RGS sheet and the talent pool. Every import is versioned, validated row by row, and triggers a full re-match."
+        subtitle="Upload your own open-RGS sheet and your own talent-pool sheet. Each file replaces that list, so the sample rows do not stay in the counts."
       />
       <div className="grid gap-6 xl:grid-cols-2">
         <ImportWizard kind="RGS" onDone={done} />

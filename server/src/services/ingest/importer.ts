@@ -236,7 +236,7 @@ export async function commitImport(opts: {
   fileName: string;
   sheetName?: string;
   mapping?: Mapping;
-  /** POOL only: deactivate profiles that are not in this file (full bench snapshot) */
+  /** Kept for older clients. A successful import always replaces that list. */
   replaceMode?: boolean;
   actorId?: string;
 }) {
@@ -285,18 +285,29 @@ export async function commitImport(opts: {
     }
   }
 
+  const failed = errors.filter((e) => !e.message.startsWith("Duplicate")).length;
   let deactivated = 0;
-  if (opts.kind === "POOL" && opts.replaceMode && seenKeys.size) {
-    const res = await prisma.profile.updateMany({
-      where: { employeeId: { notIn: [...seenKeys] }, isActive: true },
-      data: { isActive: false },
-    });
-    deactivated = res.count;
+  let closed = 0;
+  const loaded = inserted + updated > 0 && seenKeys.size > 0 && failed < grid.rows.length;
+  if (loaded) {
+    const keep = [...seenKeys];
+    if (opts.kind === "POOL") {
+      const res = await prisma.profile.updateMany({
+        where: { employeeId: { notIn: keep }, isActive: true },
+        data: { isActive: false },
+      });
+      deactivated = res.count;
+    } else {
+      const res = await prisma.requirement.updateMany({
+        where: { rgsId: { notIn: keep }, status: { in: ["OPEN", "SOURCING", "PROPOSED", "ON_HOLD"] } },
+        data: { status: "CANCELLED" },
+      });
+      closed = res.count;
+    }
   }
 
   invalidateSkillIndex();
   invalidatePool();
-  const failed = errors.filter((e) => !e.message.startsWith("Duplicate")).length;
   const done = await prisma.importBatch.update({
     where: { id: batch.id },
     data: {
@@ -315,5 +326,5 @@ export async function commitImport(opts: {
     logger.error("rematch after import failed", { err: String(err) });
     return null;
   });
-  return { batch: done, deactivated, rematch: rm };
+  return { batch: done, deactivated, closed, rematch: rm };
 }

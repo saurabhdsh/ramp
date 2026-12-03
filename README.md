@@ -80,9 +80,9 @@ The RGS and pool exports differ by account and month, so RAMP doesn't require a 
 
 **RGS sheet** needs **RGS ID** and benefits from: Role/Title, Customer, Project, ISU/BU, Primary skill, Mandatory skills, Good-to-have skills, Experience ("5-8", "8+"), Grade ("C2/C3A"), Location, Country, Onsite/Offshore, No. of positions, Required by, Priority, RGS status and Job description. If the skill columns are empty, skills are extracted from the JD, with "nice to have" sentences treated as desired.
 
-**Talent pool sheet** needs **Employee ID** and **Name**, and benefits from: Grade, Designation, Total experience ("6.5" or "6y 6m"), Base location, Allocation status (Bench / Releasing / Allocated / Notice…), Release date, Current project, Primary skill, Secondary skills, Certifications and Profile summary. Importing with "Full snapshot" deactivates people missing from the file.
+**Talent pool sheet** needs **Employee ID** and **Name**, and benefits from: Grade, Designation, Total experience ("6.5" or "6y 6m"), Base location, Allocation status (Bench / Releasing / Allocated / Notice…), Release date, Current project, Primary skill, Secondary skills, Certifications and Profile summary.
 
-Re-importing either sheet upserts by ID and re-matches every active RGS.
+Each upload replaces that list. People missing from a talent-pool file leave the pool. Open RGS missing from an RGS file are closed. Matching IDs are updated. A file that fails on every row does not clear what is already loaded. The sample sheets loaded on first boot are replaced the same way, so they do not stay mixed into your counts.
 
 ## AI
 
