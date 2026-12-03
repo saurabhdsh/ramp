@@ -4,6 +4,9 @@ import { OPEN_RGS_HEADERS, planColumnQuery, type SheetCell } from "./columns.js"
 const cells: SheetCell[] = [
   { column: "Customer Name", value: "Humana", count: 14 },
   { column: "Customer Name", value: "Humana Inc", count: 2 },
+  { column: "Customer Name", value: "Cigna", count: 9 },
+  { column: "Customer Name", value: "Aetna", count: 4 },
+  { column: "Customer Name", value: "Bank of America", count: 3 },
   { column: "Group Customer Name", value: "Humana", count: 9 },
   { column: "Onsite/ Offshore", value: "Offshore", count: 40 },
   { column: "Onsite/ Offshore", value: "Onsite", count: 10 },
@@ -36,6 +39,25 @@ describe("open RGS column questions", () => {
   it("leaves an overview and a plain offshore list alone", () => {
     expect(planColumnQuery("Give me an overview of open requirements", OPEN_RGS_HEADERS, cells)).toBeNull();
     expect(planColumnQuery("offshore open rgs", OPEN_RGS_HEADERS, cells)).toBeNull();
+  });
+
+  it("counts every name in a clubbed question", () => {
+    const plans = planColumnQuery("how many open requirements from Humana and Cigna", OPEN_RGS_HEADERS, cells);
+    expect(plans).toHaveLength(1);
+    expect(plans?.[0].values?.map((value) => value.phrase)).toEqual(["humana", "cigna"]);
+    const listed = planColumnQuery("how many open requirements from Humana, Cigna and Aetna", OPEN_RGS_HEADERS, cells);
+    expect(listed?.[0].values?.map((value) => value.phrase)).toEqual(["humana", "cigna", "aetna"]);
+    const company = planColumnQuery("how many open requirements from Bank of America and Cigna", OPEN_RGS_HEADERS, cells);
+    expect(company?.[0].values?.map((value) => value.phrase)).toEqual(["bank of america", "cigna"]);
+    const missing = planColumnQuery("how many open requirements from Humana and Zenith", OPEN_RGS_HEADERS, cells);
+    expect(missing?.[0].values?.map((value) => value.phrase)).toEqual(["humana", "zenith"]);
+  });
+
+  it("filters a breakup for every name in the club", () => {
+    expect(headersOf(planColumnQuery("skill breakup for Humana and Cigna", OPEN_RGS_HEADERS, cells))).toEqual([
+      "breakup:Skill where Customer Name=humana",
+      "breakup:Skill where Customer Name=cigna",
+    ]);
   });
 
   it("names more than one column when the question does", () => {

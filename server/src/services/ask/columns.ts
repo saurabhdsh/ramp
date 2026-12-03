@@ -146,8 +146,11 @@ export type ColumnPlan = {
   mode: "breakup" | "count";
   phrase?: string;
   label?: string;
-  filter?: { header: string; phrase: string; label: string };
+  values?: ValueMatch[];
+  filter?: ValueMatch;
 };
+
+export type ValueMatch = { header: string; phrase: string; label: string };
 
 type Hit = { header: string; skill: boolean; score: number };
 
@@ -252,16 +255,37 @@ function leftoverPhrases(question: string, used: string[]): string[] {
   const scrub = [...used].sort((a, b) => headerKey(b).length - headerKey(a).length);
   for (const phrase of scrub) {
     const p = headerKey(phrase);
-    if (p) key = key.replace(p, " ");
+    if (p) key = key.split(p).join(" ");
   }
-  const words = key.split(" ").filter((w) => w.length >= 3 && !GENERIC.has(w) && !VALUE_SKIP.has(w) && !WEAK.has(w));
-  if (!words.length) return [];
+  const content = (w: string) => w.length >= 3 && !GENERIC.has(w) && !VALUE_SKIP.has(w) && !WEAK.has(w);
+  const bridge = (w: string) => w === "of" || w === "the" || w === "de";
   const phrases: string[] = [];
-  const max = Math.min(4, words.length);
-  for (let n = max; n >= 1; n--) {
-    for (let i = 0; i + n <= words.length; i++) phrases.push(words.slice(i, i + n).join(" "));
+  let span: string[] = [];
+  const flush = () => {
+    while (span.length && bridge(span[0])) span.shift();
+    while (span.length && bridge(span[span.length - 1])) span.pop();
+    if (!span.some(content)) {
+      span = [];
+      return;
+    }
+    phrases.push(span.join(" "));
+    for (const word of span) if (content(word) && word !== span.join(" ")) phrases.push(word);
+    span = [];
+  };
+  for (const token of key.split(" ").filter(Boolean)) {
+    if (content(token) || (bridge(token) && span.length)) span.push(token);
+    else flush();
   }
+  flush();
   return [...new Set(phrases)];
+}
+
+function splitClubs(question: string): string[] {
+  const parts = question
+    .split(/\s*(?:,|\band\b|\bor\b)\s*|\s+&\s+/i)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return parts.length > 1 ? parts.slice(0, 8) : [question];
 }
 
 function matchedPhrases(question: string, cols: Hit[]): string[] {
@@ -271,7 +295,64 @@ function matchedPhrases(question: string, cols: Hit[]): string[] {
   return phrases;
 }
 
-function findValue(question: string, cells: SheetCell[], avoid: string[], used: string[]): { header: string; phrase: string; label: string } | null {
+function findValues(question: string, cells: SheetCell[], used: string[]): ValueMatch[] {
+  const parts = splitClubs(question);
+  const matched: ValueMatch[] = [];
+  const missed: string[] = [];
+  for (const part of parts) {
+    const hit = findValue(part, cells, [], used);
+    if (hit) {
+      const key = `${headerKey(hit.header)} ${headerKey(hit.phrase)}`;
+      if (!matched.some((item) => `${headerKey(item.header)} ${headerKey(item.phrase)}` === key)) matched.push(hit);
+      continue;
+    }
+    const phrase = leftoverPhrases(part, used)[0];
+    if (parts.length > 1 && phrase) missed.push(phrase);
+  }
+  if (!matched.length) {
+    if (missed.length > 1 && isCountQuestion(question)) {
+      return missed.slice(0, 8).map((phrase) => ({ header: "Customer Name", phrase, label: phrase }));
+    }
+    return [];
+  }
+  const tally = new Map<string, number>();
+  for (const item of matched) tally.set(item.header, (tally.get(item.header) ?? 0) + 1);
+  const majority = [...tally.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  for (const phrase of missed) {
+    if (matched.some((item) => headerKey(item.phrase) === headerKey(phrase))) continue;
+    matched.push({ header: majority, phrase, label: phrase });
+  }
+  return matched.slice(0, 8);
+}
+
+function countPlans(values: ValueMatch[]): ColumnPlan[] {
+  const groups = new Map<string, ValueMatch[]>();
+  for (const value of values) {
+    const list = groups.get(value.header) ?? [];
+    list.push(value);
+    groups.set(value.header, list);
+  }
+  return [...groups.entries()].map(([header, vals]) => ({
+    header,
+    skill: false,
+    mode: "count" as const,
+    phrase: vals[0].phrase,
+    label: vals[0].label,
+    values: vals,
+  }));
+}
+
+function plansFor(col: Hit, values: ValueMatch[]): ColumnPlan[] {
+  const same = col.skill ? [] : values.filter((value) => headerKey(value.header) === headerKey(col.header));
+  const other = values.filter((value) => col.skill || headerKey(value.header) !== headerKey(col.header));
+  if (same.length && !other.length) return countPlans(same);
+  if (other.length) {
+    return other.map((filter) => ({ header: col.header, skill: col.skill, mode: "breakup" as const, filter }));
+  }
+  return [{ header: col.header, skill: col.skill, mode: "breakup" as const }];
+}
+
+function findValue(question: string, cells: SheetCell[], avoid: string[], used: string[]): ValueMatch | null {
   const avoidKey = new Set(avoid.map(headerKey));
   for (const phrase of leftoverPhrases(question, used)) {
     const hits = cells.filter((cell) => !avoidKey.has(headerKey(cell.column)) && !isFreeText(cell.column) && cellMatches(cell.value, phrase));
@@ -297,38 +378,20 @@ export function planColumnQuery(question: string, headers: string[], cells: Shee
   const cols = matchColumns(question, headers);
   const breakup = isBreakupQuestion(question);
   const counting = isCountQuestion(question);
-  if (!cols.length && !counting && !breakup) return null;
-
   const used = matchedPhrases(question, cols);
-  const value = findValue(question, cells, [], used);
+  const values = findValues(question, cells, used);
+  const clubbed = splitClubs(question).length > 1;
+  if (!cols.length && !counting && !breakup && !values.length) return null;
 
-  if (cols.length && breakup) {
-    return cols.map((col) => ({
-      header: col.header,
-      skill: col.skill,
-      mode: value && !col.skill && headerKey(value.header) === headerKey(col.header) ? "count" : "breakup",
-      phrase: value?.phrase,
-      label: value?.label,
-      filter: value && headerKey(value.header) !== headerKey(col.header) ? value : undefined,
-    }));
+  if (cols.length && breakup) return cols.flatMap((col) => plansFor(col, values));
+
+  if (cols.length === 1 && values.length && !cols[0].skill && values.every((value) => headerKey(value.header) === headerKey(cols[0].header))) {
+    return countPlans(values);
   }
 
-  if (cols.length === 1 && counting && value && headerKey(value.header) === headerKey(cols[0].header)) {
-    return [{ header: cols[0].header, skill: false, mode: "count", phrase: value.phrase, label: value.label }];
-  }
+  if (cols.length && (counting || values.length)) return cols.flatMap((col) => plansFor(col, values));
 
-  if (cols.length && counting) {
-    return cols.map((col) => ({
-      header: col.header,
-      skill: col.skill,
-      mode: "breakup" as const,
-      filter: value && headerKey(value.header) !== headerKey(col.header) ? value : undefined,
-    }));
-  }
-
-  if (!cols.length && counting && value) {
-    return [{ header: value.header, skill: false, mode: "count", phrase: value.phrase, label: value.label }];
-  }
+  if (!cols.length && values.length && (counting || clubbed)) return countPlans(values);
 
   if (cols.length && (breakup || cols.some((c) => c.score >= 800) || hasFullHeader(question, cols))) {
     return cols.map((col) => ({ header: col.header, skill: col.skill, mode: "breakup" as const }));

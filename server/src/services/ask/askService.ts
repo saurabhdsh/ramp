@@ -289,10 +289,19 @@ async function describeColumn(
   }
 
   if (plan.mode === "count" && plan.phrase) {
-    const n = records.filter((row) => cellMatches(columnValue(row.record, plan.header), plan.phrase!)).length;
-    const label = pretty(plan.label || plan.phrase);
-    blocks.push({ type: "stats", title: plan.header, items: [{ label, value: n }] });
-    return `${label} has ${n} open RGS in ${plan.header}.`;
+    const values = plan.values?.length ? plan.values : [{ header: plan.header, phrase: plan.phrase, label: plan.label || plan.phrase }];
+    const items = values.map((value) => ({
+      label: pretty(value.label || value.phrase),
+      value: records.filter((row) => cellMatches(columnValue(row.record, plan.header), value.phrase)).length,
+    }));
+    const lines = items.map((item) => `${item.label} has ${item.value} open RGS in ${plan.header}.`);
+    if (items.length > 1) {
+      const together = records.filter((row) => values.some((value) => cellMatches(columnValue(row.record, plan.header), value.phrase))).length;
+      items.push({ label: "Together", value: together });
+      lines.push(`Together ${together} open RGS.`);
+    }
+    blocks.push({ type: "stats", title: plan.header, items });
+    return lines.join(" ");
   }
 
   const buckets = new Map<string, number>();
