@@ -488,6 +488,22 @@ function editDistance(a: string, b: string): number {
   return row[b.length];
 }
 
+/** "Dynatrace E3" is the skill Dynatrace at band 3. The band may live on the person, not in the name. */
+export function skillAsk(phrase: string): { base: string; level: number | null } {
+  const key = headerKey(phrase);
+  const band = /\be\s*([1-5])\b/.exec(key);
+  const base = key.replace(/\be\s*[1-5]\b/g, " ").replace(/\s+/g, " ").trim();
+  return { base: base || key, level: band ? Number(band[1]) : null };
+}
+
+/** E-level written on the skill name wins. Otherwise the stored proficiency is the band. */
+export function heldLevel(skillName: string, proficiency: number): number {
+  const band = /\be\s*([1-5])\b/.exec(headerKey(skillName));
+  if (band) return Number(band[1]);
+  const stored = Math.round(proficiency);
+  return stored >= 1 && stored <= 5 ? stored : 3;
+}
+
 /** Skills whose name contains the phrase, or a close spelling such as Dynatarce → Dynatrace. */
 export function matchSkillNames(phrase: string, names: string[]): { name: string; fuzzy: boolean }[] {
   const direct = names.filter((name) => cellMatches(name, phrase) || headerKey(name) === headerKey(phrase));

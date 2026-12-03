@@ -8,7 +8,7 @@ import { askUsesOpenAI, getMatchConfig } from "../settings/index.js";
 import { complete, extractJson, providerLabel } from "../ai/provider.js";
 import { matchRequirement, type MatchOutcome, type RequirementInput } from "../matching/engine.js";
 import { ACTIVE_RGS_STATUSES, liveMatch, loadPool, matchesForProfile } from "../matching/service.js";
-import { buildSheetCells, cellMatches, columnValue, isBreakupQuestion, matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, type ColumnPlan } from "./columns.js";
+import { buildSheetCells, cellMatches, columnValue, heldLevel, isBreakupQuestion, matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, skillAsk, type ColumnPlan } from "./columns.js";
 import { bestAccountName, extractAccountPhrase, parseIntentRules, type Intent } from "./intent.js";
 
 export type ProfileCard = {
@@ -362,7 +362,8 @@ async function answerProfilesForSkill(phrases: string[]): Promise<{ answer: stri
   const blocks: AskResponse["blocks"] = [];
   const parts: string[] = [];
   for (const phrase of phrases) {
-    const hits = matchSkillNames(phrase, names);
+    const askedLevel = skillAsk(phrase);
+    const hits = matchSkillNames(askedLevel.base, names);
     const asked = pretty(phrase);
     if (!hits.length) {
       blocks.push({ type: "stats", title: `Profiles with ${asked}`, items: [{ label: "People", value: 0 }] });
@@ -370,51 +371,61 @@ async function answerProfilesForSkill(phrases: string[]): Promise<{ answer: stri
       continue;
     }
     const ids = catalog.filter((skill) => hits.some((hit) => hit.name === skill.name)).map((skill) => skill.id);
-    const [bySkill, byStatus, sample] = await Promise.all([
-      prisma.profileSkill.groupBy({
-        by: ["skillId"],
-        where: { skillId: { in: ids }, profile: { isActive: true } },
-        _count: { _all: true },
-      }),
-      prisma.profile.groupBy({
-        by: ["status"],
-        where: { isActive: true, skills: { some: { skillId: { in: ids } } } },
-        _count: true,
-      }),
-      prisma.profile.findMany({
-        where: { isActive: true, status: { in: ["BENCH", "RELEASING"] }, skills: { some: { skillId: { in: ids } } } },
-        take: 5,
-        orderBy: { name: "asc" },
-        select: { name: true, employeeId: true },
-      }),
-    ]);
-    const status = Object.fromEntries(byStatus.map((row) => [row.status, row._count]));
-    const total = Object.values(status).reduce((sum, count) => sum + count, 0);
-    const nameOf = new Map(catalog.map((skill) => [skill.id, skill.name]));
-    const breakdown = bySkill
-      .map((row) => ({ name: nameOf.get(row.skillId) ?? "Skill", count: row._count._all }))
-      .filter((row) => row.count > 0)
-      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-    const shown = breakdown.slice(0, 8);
+    const holdings = await prisma.profileSkill.findMany({
+      where: { skillId: { in: ids }, profile: { isActive: true } },
+      select: {
+        proficiency: true,
+        skill: { select: { name: true } },
+        profile: { select: { id: true, name: true, employeeId: true, status: true } },
+      },
+    });
+    const people = new Map<string, { name: string; employeeId: string; status: string; level: number; skill: string }>();
+    for (const row of holdings) {
+      const level = heldLevel(row.skill.name, row.proficiency);
+      const prev = people.get(row.profile.id);
+      if (!prev || level > prev.level) {
+        people.set(row.profile.id, { name: row.profile.name, employeeId: row.profile.employeeId, status: row.profile.status, level, skill: row.skill.name });
+      }
+    }
+    const meet = [...people.values()].filter((person) => askedLevel.level === null || person.level >= askedLevel.level);
+    const below = [...people.values()].filter((person) => askedLevel.level !== null && person.level < askedLevel.level);
+    const countStatus = (rows: { status: string }[], status: string) => rows.filter((row) => row.status === status).length;
+    const byName = new Map<string, number>();
+    for (const person of meet) byName.set(person.skill, (byName.get(person.skill) ?? 0) + 1);
+    const shown = [...byName.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 8);
+    const belowByName = new Map<string, number>();
+    for (const person of below) belowByName.set(person.skill, (belowByName.get(person.skill) ?? 0) + 1);
+    const belowShown = [...belowByName.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 6);
+    const band = askedLevel.level ? `E${askedLevel.level} or above` : "";
     blocks.push({
       type: "stats",
       title: `Profiles with ${asked}`,
       items: [
-        { label: "People", value: total },
-        { label: "Available", value: status.BENCH ?? 0 },
-        { label: "Releasing", value: status.RELEASING ?? 0 },
-        { label: "Allocated", value: status.ALLOCATED ?? 0 },
-        ...shown.map((row) => ({ label: row.name, value: row.count })),
+        { label: askedLevel.level ? band : "People", value: meet.length },
+        { label: "Available", value: countStatus(meet, "BENCH") },
+        { label: "Releasing", value: countStatus(meet, "RELEASING") },
+        { label: "Allocated", value: countStatus(meet, "ALLOCATED") },
+        ...(below.length ? [{ label: "Below the asked level", value: below.length }] : []),
+        ...shown.map(([label, value]) => ({ label, value })),
       ],
     });
-    const listed = shown.map((row) => `${row.name} ${row.count}`).join(", ");
-    const fuzzy = hits.some((hit) => hit.fuzzy) ? `${asked} matches ${shown[0]?.name ?? hits[0].name}. ` : "";
-    const who = sample.map((person) => `${person.name} (${person.employeeId})`).join(", ");
-    parts.push(
-      total
-        ? `${fuzzy}Yes. ${total} people in the talent pool have ${asked}${listed ? `: ${listed}` : ""}. ${status.BENCH ?? 0} are available, ${status.RELEASING ?? 0} are releasing, and ${status.ALLOCATED ?? 0} are allocated.${who ? ` Available or releasing: ${who}.` : ""}`
-        : `${fuzzy}No. Nobody in the talent pool has ${asked}.`,
-    );
+    const listed = shown.map(([label, value]) => `${label} ${value}`).join(", ");
+    const lower = belowShown.map(([label, value]) => `${label} ${value}`).join(", ");
+    const fuzzy = hits.some((hit) => hit.fuzzy) ? `${asked} matches ${hits[0].name}. ` : "";
+    const who = meet
+      .filter((person) => person.status === "BENCH" || person.status === "RELEASING")
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .slice(0, 5)
+      .map((person) => `${person.name} (${person.employeeId})`)
+      .join(", ");
+    if (meet.length) {
+      const what = band ? `${pretty(askedLevel.base)} at ${band}` : asked;
+      parts.push(`${fuzzy}Yes. ${meet.length} people in the talent pool have ${what}${listed ? `: ${listed}` : ""}. ${countStatus(meet, "BENCH")} are available, ${countStatus(meet, "RELEASING")} are releasing, and ${countStatus(meet, "ALLOCATED")} are allocated.${who ? ` Available or releasing: ${who}.` : ""}${below.length ? ` ${below.length} others have it below that level${lower ? `: ${lower}` : ""}.` : ""}`);
+    } else if (below.length) {
+      parts.push(`${fuzzy}No. Nobody in the talent pool has ${pretty(askedLevel.base)} at ${band}. ${below.length} have it at a lower level${lower ? `: ${lower}` : ""}.`);
+    } else {
+      parts.push(`${fuzzy}No. Nobody in the talent pool has ${asked}.`);
+    }
   }
   return { answer: parts.join(" "), blocks };
 }

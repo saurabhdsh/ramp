@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, type SheetCell } from "./columns.js";
+import { heldLevel, matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, skillAsk, type SheetCell } from "./columns.js";
 
 const cells: SheetCell[] = [
   { column: "Customer Name", value: "Humana", count: 14 },
@@ -66,6 +66,10 @@ describe("open RGS column questions", () => {
     expect(matchSkillNames("dynatrace e3", names).map((hit) => hit.name)).toEqual(["Dynatrace E3"]);
     expect(matchSkillNames("dynatarce", names).map((hit) => hit.name)).toEqual(["Dynatrace E3", "Dynatrace E1"]);
     expect(matchSkillNames("dynatarce", names).every((hit) => hit.fuzzy)).toBe(true);
+    expect(skillAsk("dynatrace e3")).toEqual({ base: "dynatrace", level: 3 });
+    expect(heldLevel("Dynatrace E1", 3)).toBe(1);
+    expect(heldLevel("Dynatrace", 3)).toBe(3);
+    expect(heldLevel("Dynatrace E4", 1)).toBe(4);
   });
 
   it("counts a customer and a skill together", () => {
