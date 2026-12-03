@@ -404,7 +404,30 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
           { label: "Open RGS with an exact fit", value: exactRgs },
         ],
       });
+      const bySkill = await prisma.requirementSkill.groupBy({
+        by: ["skillId"],
+        where: { importance: "MANDATORY", requirement: { status: { in: [...ACTIVE_RGS_STATUSES] } } },
+        _count: { _all: true },
+      });
+      const skillNames = await prisma.skill.findMany({
+        where: { id: { in: bySkill.map((s) => s.skillId) } },
+        select: { id: true, name: true },
+      });
+      const nameOf = new Map(skillNames.map((s) => [s.id, s.name]));
+      const skills = bySkill
+        .map((s) => ({ name: nameOf.get(s.skillId) ?? "Skill", count: s._count._all }))
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+      const shown = skills.slice(0, 20);
+      if (shown.length) {
+        blocks.push({
+          type: "stats",
+          title: "Open RGS by skill",
+          items: shown.map((s) => ({ label: s.name, value: s.count })),
+        });
+      }
+      const listed = shown.slice(0, 8).map((s) => `${s.name} ${s.count}`).join(", ");
       answer = `There are ${open} open RGS (${offshore} offshore, ${onsite} onsite). The talent pool has ${pool} people, ${bench} of them available. ${exactRgs} open RGS have at least one exact fit.`;
+      if (listed) answer += ` Each open RGS is counted once under a mandatory skill. Most often: ${listed}.`;
     }
   }
 

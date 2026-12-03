@@ -135,13 +135,16 @@ function BlockView({ b }: { b: Block }) {
     );
   }
   return (
-    <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-      {b.items.map((s) => (
-        <div key={s.label} className="rounded-xl border border-[var(--line)] bg-white p-3">
-          <div className="text-[11px] text-[var(--ink-muted)]">{s.label}</div>
-          <div className="tabular mt-1 text-xl font-semibold">{s.value}</div>
-        </div>
-      ))}
+    <div>
+      {b.title && <div className="mb-2 text-[13px] font-semibold">{b.title}</div>}
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+        {b.items.map((s) => (
+          <div key={s.label} className="rounded-xl border border-[var(--line)] bg-white p-3">
+            <div className="text-[11px] text-[var(--ink-muted)]">{s.label}</div>
+            <div className="tabular mt-1 text-xl font-semibold">{s.value}</div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
