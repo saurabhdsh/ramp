@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OPEN_RGS_HEADERS, planColumnQuery, type SheetCell } from "./columns.js";
+import { matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, type SheetCell } from "./columns.js";
 
 const cells: SheetCell[] = [
   { column: "Customer Name", value: "Humana", count: 14 },
@@ -54,6 +54,18 @@ describe("open RGS column questions", () => {
     expect(company?.[0].values?.map((value) => value.phrase)).toEqual(["bank of america", "cigna"]);
     const missing = planColumnQuery("how many open requirements from Humana and Zenith", OPEN_RGS_HEADERS, cells);
     expect(missing?.[0].values?.map((value) => value.phrase)).toEqual(["humana", "zenith"]);
+  });
+
+  it("reads a profile question as the skill being asked for", () => {
+    expect(profileSkillPhrases("is there a matching profile for Dynatrace")).toEqual(["dynatrace"]);
+    expect(profileSkillPhrases("is there a matching profile for Dynatrace or Java")).toEqual(["dynatrace", "java"]);
+    expect(profileSkillPhrases("is there a matching profile for Dynatrace E3")).toEqual(["dynatrace e3"]);
+    expect(profileSkillPhrases("is there any open requirement for humana for dynatrace e3")).toBeNull();
+    const names = ["Dynatrace E3", "Dynatrace E1", "Digital", "Core Java E2"];
+    expect(matchSkillNames("dynatrace", names).map((hit) => hit.name)).toEqual(["Dynatrace E3", "Dynatrace E1"]);
+    expect(matchSkillNames("dynatrace e3", names).map((hit) => hit.name)).toEqual(["Dynatrace E3"]);
+    expect(matchSkillNames("dynatarce", names).map((hit) => hit.name)).toEqual(["Dynatrace E3", "Dynatrace E1"]);
+    expect(matchSkillNames("dynatarce", names).every((hit) => hit.fuzzy)).toBe(true);
   });
 
   it("counts a customer and a skill together", () => {

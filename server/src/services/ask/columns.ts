@@ -447,3 +447,54 @@ export function columnValue(record: Record<string, string>, header: string): str
   const key = Object.keys(record).find((k) => headerKey(k) === want);
   return key ? record[key] : "";
 }
+
+const PROFILE_BOILER = new Set([
+  "is", "there", "a", "an", "any", "matching", "match", "matched", "profile", "profiles", "candidate", "candidates",
+  "people", "person", "someone", "somebody", "anybody", "anyone", "for", "with", "who", "has", "have", "know", "knows",
+  "in", "the", "talent", "pool", "available", "skill", "skills", "do", "does", "we", "you", "me", "our", "of", "to", "on",
+]);
+
+/** Skill names in "is there a matching profile for Dynatrace". Null when the question is not about people. */
+export function profileSkillPhrases(question: string): string[] | null {
+  const key = headerKey(question);
+  if (!/\b(profile|profiles|candidate|candidates|people|person|someone|somebody|anybody|anyone)\b/.test(key)) return null;
+  if (/\b(open requirement|open rgs|requirements from)\b/.test(key)) return null;
+  const phrases: string[] = [];
+  for (const part of splitClubs(question)) {
+    const words = headerKey(part).split(" ").filter((word) => word && !PROFILE_BOILER.has(word) && (word.length >= 3 || /^e\d$/.test(word)));
+    if (!words.length) continue;
+    const phrase: string[] = [];
+    for (const word of words) {
+      if (/^e\d$/.test(word) && phrase.length) phrase[phrase.length - 1] += ` ${word}`;
+      else phrase.push(word);
+    }
+    phrases.push(phrase.join(" "));
+  }
+  return [...new Set(phrases)].slice(0, 6);
+}
+
+function editDistance(a: string, b: string): number {
+  if (Math.abs(a.length - b.length) > 2) return 99;
+  const row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = row[0];
+    row[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const saved = row[j];
+      row[j] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, row[j], row[j - 1]);
+      prev = saved;
+    }
+  }
+  return row[b.length];
+}
+
+/** Skills whose name contains the phrase, or a close spelling such as Dynatarce → Dynatrace. */
+export function matchSkillNames(phrase: string, names: string[]): { name: string; fuzzy: boolean }[] {
+  const direct = names.filter((name) => cellMatches(name, phrase) || headerKey(name) === headerKey(phrase));
+  if (direct.length) return direct.map((name) => ({ name, fuzzy: false }));
+  const token = headerKey(phrase).split(" ")[0] ?? "";
+  if (token.length < 6) return [];
+  return names
+    .filter((name) => editDistance(token, headerKey(name).split(" ")[0] ?? "") <= 2)
+    .map((name) => ({ name, fuzzy: true }));
+}

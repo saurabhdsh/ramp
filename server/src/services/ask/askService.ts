@@ -8,7 +8,7 @@ import { askUsesOpenAI, getMatchConfig } from "../settings/index.js";
 import { complete, extractJson, providerLabel } from "../ai/provider.js";
 import { matchRequirement, type MatchOutcome, type RequirementInput } from "../matching/engine.js";
 import { ACTIVE_RGS_STATUSES, liveMatch, loadPool, matchesForProfile } from "../matching/service.js";
-import { buildSheetCells, cellMatches, columnValue, isBreakupQuestion, OPEN_RGS_HEADERS, planColumnQuery, type ColumnPlan } from "./columns.js";
+import { buildSheetCells, cellMatches, columnValue, isBreakupQuestion, matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, type ColumnPlan } from "./columns.js";
 import { bestAccountName, extractAccountPhrase, parseIntentRules, type Intent } from "./intent.js";
 
 export type ProfileCard = {
@@ -356,6 +356,69 @@ async function describeColumn(
   return `${rows.length} open RGS by ${plan.header}${where}${listed ? `: ${listed}.` : "."}${more}`;
 }
 
+async function answerProfilesForSkill(phrases: string[]): Promise<{ answer: string; blocks: AskResponse["blocks"] }> {
+  const catalog = await prisma.skill.findMany({ select: { id: true, name: true } });
+  const names = catalog.map((skill) => skill.name);
+  const blocks: AskResponse["blocks"] = [];
+  const parts: string[] = [];
+  for (const phrase of phrases) {
+    const hits = matchSkillNames(phrase, names);
+    const asked = pretty(phrase);
+    if (!hits.length) {
+      blocks.push({ type: "stats", title: `Profiles with ${asked}`, items: [{ label: "People", value: 0 }] });
+      parts.push(`No. Nobody in the talent pool has a skill matching ${asked}.`);
+      continue;
+    }
+    const ids = catalog.filter((skill) => hits.some((hit) => hit.name === skill.name)).map((skill) => skill.id);
+    const [bySkill, byStatus, sample] = await Promise.all([
+      prisma.profileSkill.groupBy({
+        by: ["skillId"],
+        where: { skillId: { in: ids }, profile: { isActive: true } },
+        _count: { _all: true },
+      }),
+      prisma.profile.groupBy({
+        by: ["status"],
+        where: { isActive: true, skills: { some: { skillId: { in: ids } } } },
+        _count: true,
+      }),
+      prisma.profile.findMany({
+        where: { isActive: true, status: { in: ["BENCH", "RELEASING"] }, skills: { some: { skillId: { in: ids } } } },
+        take: 5,
+        orderBy: { name: "asc" },
+        select: { name: true, employeeId: true },
+      }),
+    ]);
+    const status = Object.fromEntries(byStatus.map((row) => [row.status, row._count]));
+    const total = Object.values(status).reduce((sum, count) => sum + count, 0);
+    const nameOf = new Map(catalog.map((skill) => [skill.id, skill.name]));
+    const breakdown = bySkill
+      .map((row) => ({ name: nameOf.get(row.skillId) ?? "Skill", count: row._count._all }))
+      .filter((row) => row.count > 0)
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    const shown = breakdown.slice(0, 8);
+    blocks.push({
+      type: "stats",
+      title: `Profiles with ${asked}`,
+      items: [
+        { label: "People", value: total },
+        { label: "Available", value: status.BENCH ?? 0 },
+        { label: "Releasing", value: status.RELEASING ?? 0 },
+        { label: "Allocated", value: status.ALLOCATED ?? 0 },
+        ...shown.map((row) => ({ label: row.name, value: row.count })),
+      ],
+    });
+    const listed = shown.map((row) => `${row.name} ${row.count}`).join(", ");
+    const fuzzy = hits.some((hit) => hit.fuzzy) ? `${asked} matches ${shown[0]?.name ?? hits[0].name}. ` : "";
+    const who = sample.map((person) => `${person.name} (${person.employeeId})`).join(", ");
+    parts.push(
+      total
+        ? `${fuzzy}Yes. ${total} people in the talent pool have ${asked}${listed ? `: ${listed}` : ""}. ${status.BENCH ?? 0} are available, ${status.RELEASING ?? 0} are releasing, and ${status.ALLOCATED ?? 0} are allocated.${who ? ` Available or releasing: ${who}.` : ""}`
+        : `${fuzzy}No. Nobody in the talent pool has ${asked}.`,
+    );
+  }
+  return { answer: parts.join(" "), blocks };
+}
+
 export async function ask(question: string, userId?: string): Promise<AskResponse> {
   const t0 = Date.now();
   const index = await getSkillIndex();
@@ -378,16 +441,28 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
   }
   const blocks: AskResponse["blocks"] = [];
   let answer = "";
+  const profilePhrases = !intent.rgsIds.length && !intent.employeeIds.length ? profileSkillPhrases(question) : null;
+  let handled = false;
+  if (profilePhrases !== null) {
+    if (!profilePhrases.length) {
+      answer = "Name the skill. For example: is there a matching profile for Dynatrace.";
+    } else {
+      const spoken = await answerProfilesForSkill(profilePhrases);
+      answer = spoken.answer;
+      blocks.push(...spoken.blocks);
+    }
+    handled = true;
+  }
   const blocked = intent.kind === "MATCH_RGS" || intent.kind === "RGS_STATUS" || intent.kind === "PROFILE_FIT" || intent.kind === "GAP_RGS" || intent.kind === "POOL";
   const namedPeople = intent.kind === "SEARCH_PROFILES" || intent.kind === "SKILL_SUPPLY";
   const aboutOpenRgs = /\b(rgs|requirements?|openings?|demands?)\b/i.test(question);
-  const canUseColumns = !intent.rgsIds.length && !intent.employeeIds.length && !blocked && (!namedPeople || isBreakupQuestion(question) || aboutOpenRgs);
+  const canUseColumns = !handled && !intent.rgsIds.length && !intent.employeeIds.length && !blocked && (!namedPeople || isBreakupQuestion(question) || aboutOpenRgs);
   const sheet = canUseColumns ? await answerSheetQuestion(question) : null;
 
   if (sheet) {
     answer = sheet.answer;
     blocks.push(...sheet.blocks);
-  } else {
+  } else if (!handled) {
   intent = await applyNamedAccount(question, intent);
 
   switch (intent.kind) {
