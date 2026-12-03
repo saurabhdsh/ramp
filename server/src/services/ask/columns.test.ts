@@ -57,6 +57,7 @@ describe("open RGS column questions", () => {
   });
 
   it("reads a profile question as the skill being asked for", () => {
+    expect(profileSkillPhrases("Please mention the profiles for Python available")).toEqual(["python"]);
     expect(profileSkillPhrases("is there a matching profile for Dynatrace")).toEqual(["dynatrace"]);
     expect(profileSkillPhrases("is there a matching profile for Dynatrace or Java")).toEqual(["dynatrace", "java"]);
     expect(profileSkillPhrases("is there a matching profile for Dynatrace E3")).toEqual(["dynatrace e3"]);

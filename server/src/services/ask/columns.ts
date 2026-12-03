@@ -452,7 +452,14 @@ const PROFILE_BOILER = new Set([
   "is", "there", "a", "an", "any", "matching", "match", "matched", "profile", "profiles", "candidate", "candidates",
   "people", "person", "someone", "somebody", "anybody", "anyone", "for", "with", "who", "has", "have", "know", "knows",
   "in", "the", "talent", "pool", "available", "skill", "skills", "do", "does", "we", "you", "me", "our", "of", "to", "on",
+  "please", "mention", "mentioned", "show", "list", "listed", "give", "find", "tell", "share", "display", "provide",
+  "need", "want", "looking", "which", "what", "can", "could", "kindly", "just", "only", "those", "these", "all", "some",
+  "having", "hold", "holds", "now", "also", "here", "them", "their",
 ]);
+
+export function wantsAvailableProfiles(question: string): boolean {
+  return /\b(available|unallocated|bench|free)\b/.test(headerKey(question));
+}
 
 /** Skill names in "is there a matching profile for Dynatrace". Null when the question is not about people. */
 export function profileSkillPhrases(question: string): string[] | null {

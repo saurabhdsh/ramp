@@ -8,7 +8,7 @@ import { askUsesOpenAI, getMatchConfig } from "../settings/index.js";
 import { complete, extractJson, providerLabel } from "../ai/provider.js";
 import { matchRequirement, type MatchOutcome, type RequirementInput } from "../matching/engine.js";
 import { ACTIVE_RGS_STATUSES, liveMatch, loadPool, matchesForProfile } from "../matching/service.js";
-import { buildSheetCells, cellMatches, columnValue, heldLevel, isBreakupQuestion, matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, skillAsk, type ColumnPlan } from "./columns.js";
+import { buildSheetCells, cellMatches, columnValue, heldLevel, isBreakupQuestion, matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, skillAsk, wantsAvailableProfiles, type ColumnPlan } from "./columns.js";
 import { bestAccountName, extractAccountPhrase, parseIntentRules, type Intent } from "./intent.js";
 
 export type ProfileCard = {
@@ -356,7 +356,7 @@ async function describeColumn(
   return `${rows.length} open RGS by ${plan.header}${where}${listed ? `: ${listed}.` : "."}${more}`;
 }
 
-async function answerProfilesForSkill(phrases: string[]): Promise<{ answer: string; blocks: AskResponse["blocks"] }> {
+async function answerProfilesForSkill(phrases: string[], availableOnly: boolean): Promise<{ answer: string; blocks: AskResponse["blocks"] }> {
   const catalog = await prisma.skill.findMany({ select: { id: true, name: true } });
   const names = catalog.map((skill) => skill.name);
   const blocks: AskResponse["blocks"] = [];
@@ -387,7 +387,8 @@ async function answerProfilesForSkill(phrases: string[]): Promise<{ answer: stri
         people.set(row.profile.id, { name: row.profile.name, employeeId: row.profile.employeeId, status: row.profile.status, level, skill: row.skill.name });
       }
     }
-    const meet = [...people.values()].filter((person) => askedLevel.level === null || person.level >= askedLevel.level);
+    const qualified = [...people.values()].filter((person) => askedLevel.level === null || person.level >= askedLevel.level);
+    const meet = availableOnly ? qualified.filter((person) => person.status === "BENCH") : qualified;
     const below = [...people.values()].filter((person) => askedLevel.level !== null && person.level < askedLevel.level);
     const countStatus = (rows: { status: string }[], status: string) => rows.filter((row) => row.status === status).length;
     const byName = new Map<string, number>();
@@ -401,26 +402,33 @@ async function answerProfilesForSkill(phrases: string[]): Promise<{ answer: stri
       type: "stats",
       title: `Profiles with ${asked}`,
       items: [
-        { label: askedLevel.level ? band : "People", value: meet.length },
-        { label: "Available", value: countStatus(meet, "BENCH") },
-        { label: "Releasing", value: countStatus(meet, "RELEASING") },
-        { label: "Allocated", value: countStatus(meet, "ALLOCATED") },
-        ...(below.length ? [{ label: "Below the asked level", value: below.length }] : []),
+        { label: availableOnly ? "Available" : askedLevel.level ? band : "People", value: meet.length },
+        ...(availableOnly
+          ? []
+          : [
+              { label: "Available", value: countStatus(meet, "BENCH") },
+              { label: "Releasing", value: countStatus(meet, "RELEASING") },
+              { label: "Allocated", value: countStatus(meet, "ALLOCATED") },
+            ]),
+        ...(below.length && !availableOnly ? [{ label: "Below the asked level", value: below.length }] : []),
         ...shown.map(([label, value]) => ({ label, value })),
       ],
     });
     const listed = shown.map(([label, value]) => `${label} ${value}`).join(", ");
     const lower = belowShown.map(([label, value]) => `${label} ${value}`).join(", ");
     const fuzzy = hits.some((hit) => hit.fuzzy) ? `${asked} matches ${hits[0].name}. ` : "";
-    const who = meet
-      .filter((person) => person.status === "BENCH" || person.status === "RELEASING")
+    const named = (availableOnly ? meet : meet.filter((person) => person.status === "BENCH" || person.status === "RELEASING"))
       .sort((a, b) => a.name.localeCompare(b.name))
-      .slice(0, 5)
-      .map((person) => `${person.name} (${person.employeeId})`)
-      .join(", ");
+      .slice(0, 15);
+    const who = named.map((person) => `${person.name} (${person.employeeId})`).join(", ");
+    const moreNames = (availableOnly ? meet.length : meet.filter((person) => person.status === "BENCH" || person.status === "RELEASING").length) - named.length;
     if (meet.length) {
       const what = band ? `${pretty(askedLevel.base)} at ${band}` : asked;
-      parts.push(`${fuzzy}Yes. ${meet.length} people in the talent pool have ${what}${listed ? `: ${listed}` : ""}. ${countStatus(meet, "BENCH")} are available, ${countStatus(meet, "RELEASING")} are releasing, and ${countStatus(meet, "ALLOCATED")} are allocated.${who ? ` Available or releasing: ${who}.` : ""}${below.length ? ` ${below.length} others have it below that level${lower ? `: ${lower}` : ""}.` : ""}`);
+      const scope = availableOnly ? `${meet.length} available people have ${what}` : `${meet.length} people in the talent pool have ${what}`;
+      const rest = availableOnly ? "" : ` ${countStatus(meet, "BENCH")} are available, ${countStatus(meet, "RELEASING")} are releasing, and ${countStatus(meet, "ALLOCATED")} are allocated.`;
+      parts.push(`${fuzzy}Yes. ${scope}${listed ? `: ${listed}` : ""}.${rest}${who ? ` ${availableOnly ? "Profiles" : "Available or releasing"}: ${who}.` : ""}${moreNames > 0 ? ` ${moreNames} more.` : ""}${below.length && !availableOnly ? ` ${below.length} others have it below that level${lower ? `: ${lower}` : ""}.` : ""}`);
+    } else if (availableOnly && qualified.length) {
+      parts.push(`${fuzzy}No available person has ${asked}. ${qualified.length} people have it, and none of them are available.`);
     } else if (below.length) {
       parts.push(`${fuzzy}No. Nobody in the talent pool has ${pretty(askedLevel.base)} at ${band}. ${below.length} have it at a lower level${lower ? `: ${lower}` : ""}.`);
     } else {
@@ -458,7 +466,7 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
     if (!profilePhrases.length) {
       answer = "Name the skill. For example: is there a matching profile for Dynatrace.";
     } else {
-      const spoken = await answerProfilesForSkill(profilePhrases);
+      const spoken = await answerProfilesForSkill(profilePhrases, wantsAvailableProfiles(question));
       answer = spoken.answer;
       blocks.push(...spoken.blocks);
     }
