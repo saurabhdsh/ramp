@@ -24,7 +24,7 @@ const READ: Permission[] = ["dashboard:read", "requirement:read", "profile:read"
 
 const MATRIX: Record<Role, Set<Permission>> = {
   SUPER_ADMIN: ALL,
-  ADMIN: new Set(PERMISSIONS.filter((p) => p !== "settings:write")),
+  ADMIN: ALL,
   RMG_MANAGER: new Set<Permission>([
     ...READ,
     "requirement:write",

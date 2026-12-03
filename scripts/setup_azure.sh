@@ -123,16 +123,63 @@ if [[ -d "$REPO_ROOT/.git" ]]; then
     warn "Could not fast-forward. Continuing with the commit already checked out."
 fi
 
-ENV_FILE="$REPO_ROOT/.env"
-if [[ -f "$ENV_FILE" ]]; then
-  warn ".env already exists — leaving it unchanged."
-else
-  if [[ -z "${AZURE_OPENAI_API_KEY:-}" && -t 0 ]]; then
-    echo "Paste the Azure OpenAI key used by SciNova (input is hidden)."
-    echo "Press Enter to start without Ask RAMP's model. You can add the key later in .env."
-    read -r -s -p "AZURE_OPENAI_API_KEY: " AZURE_OPENAI_API_KEY || true
-    echo
+prompt_azure_key() {
+  AZURE_OPENAI_API_KEY="${AZURE_OPENAI_API_KEY:-}"
+  if [[ -n "$AZURE_OPENAI_API_KEY" || ! -t 0 ]]; then
+    return
   fi
+  echo "Paste the Azure OpenAI key on the next line. The paste stays visible."
+  echo "Press Enter with an empty line to skip. Ask RAMP still runs without a key."
+  read -r -p "AZURE_OPENAI_API_KEY: " AZURE_OPENAI_API_KEY || true
+  AZURE_OPENAI_API_KEY="${AZURE_OPENAI_API_KEY//$'\r'/}"
+  AZURE_OPENAI_API_KEY="${AZURE_OPENAI_API_KEY#"${AZURE_OPENAI_API_KEY%%[![:space:]]*}"}"
+  AZURE_OPENAI_API_KEY="${AZURE_OPENAI_API_KEY%"${AZURE_OPENAI_API_KEY##*[![:space:]]}"}"
+  if [[ -z "$AZURE_OPENAI_API_KEY" ]]; then
+    warn "No key was pasted."
+  else
+    info "Key received: ${#AZURE_OPENAI_API_KEY} characters."
+  fi
+}
+
+write_azure_key() {
+  local file="$1"
+  local tmp
+  tmp="$(mktemp)"
+  local found=0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" == AZURE_OPENAI_API_KEY=* ]]; then
+      printf 'AZURE_OPENAI_API_KEY=%s\n' "$AZURE_OPENAI_API_KEY"
+      found=1
+    else
+      printf '%s\n' "$line"
+    fi
+  done < "$file" > "$tmp"
+  if [[ "$found" == "0" ]]; then
+    printf 'AZURE_OPENAI_API_KEY=%s\n' "$AZURE_OPENAI_API_KEY" >> "$tmp"
+  fi
+  mv "$tmp" "$file"
+  chmod 600 "$file" || true
+}
+
+ENV_FILE="$REPO_ROOT/.env"
+RECREATE_API=0
+if [[ -f "$ENV_FILE" ]]; then
+  EXISTING_KEY="$(grep '^AZURE_OPENAI_API_KEY=' "$ENV_FILE" | head -1 || true)"
+  EXISTING_KEY="${EXISTING_KEY#AZURE_OPENAI_API_KEY=}"
+  if [[ -n "$EXISTING_KEY" ]]; then
+    info "Azure OpenAI key is already in .env (${#EXISTING_KEY} characters). Leaving it unchanged."
+  else
+    warn ".env exists and the Azure OpenAI key is empty."
+    prompt_azure_key
+    if [[ -n "${AZURE_OPENAI_API_KEY:-}" ]]; then
+      write_azure_key "$ENV_FILE"
+      RECREATE_API=1
+      info "Saved the key into .env (${#AZURE_OPENAI_API_KEY} characters)."
+    fi
+  fi
+  unset EXISTING_KEY
+else
+  prompt_azure_key
 
   info "Writing .env for http://${PUBLIC_HOST}:${APP_PORT}"
   JWT_ACCESS="$(openssl rand -hex 32)"
@@ -185,7 +232,11 @@ if [[ "${SKIP_COMPOSE:-0}" == "1" ]]; then
   warn "SKIP_COMPOSE=1 — containers were not started."
 else
   info "Building and starting Postgres, API, and web…"
-  ${DOCKER[@]} compose -f "$REPO_ROOT/docker-compose.yml" up -d --build
+  UP_ARGS=(-d --build)
+  if [[ "$RECREATE_API" == "1" ]]; then
+    UP_ARGS+=(--force-recreate)
+  fi
+  ${DOCKER[@]} compose -f "$REPO_ROOT/docker-compose.yml" up "${UP_ARGS[@]}"
 
   info "Waiting until the site answers (first boot also migrates, seeds users, and loads the sample sheets)…"
   ready=0
@@ -210,6 +261,11 @@ ${GREEN}RAMP is set up.${NC}
   App:     http://${PUBLIC_HOST}:${APP_PORT}
   Login:   admin
   Password: Ramp@12345
+  AI key:  $(
+    KEY_LINE="$(grep '^AZURE_OPENAI_API_KEY=' "$ENV_FILE" 2>/dev/null | head -1 || true)"
+    KEY_LINE="${KEY_LINE#AZURE_OPENAI_API_KEY=}"
+    if [[ -n "$KEY_LINE" ]]; then echo "saved (${#KEY_LINE} characters)"; else echo "empty"; fi
+  )
 
 Open inbound TCP ${APP_PORT} on the NSG for NIC rapid-build-dev-server999_z1
 if the page does not load from your laptop. SEAL stays on 3000 and SciNova on
