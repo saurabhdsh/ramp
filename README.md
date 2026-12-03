@@ -37,6 +37,20 @@ docker compose up --build
 
 Open **http://localhost:3100**. Port 3100 is used so RAMP can run next to SEAL on 3000. On first boot the API applies migrations, seeds users and the skill taxonomy, and (with `SEED_SAMPLE_DATA=true`) imports the two sample sheets.
 
+## Azure VM
+
+Same machine as SEAL, SciNova, and Weave (`rapid-build-dev-server`, public IP `20.127.186.132`). After cloning:
+
+```bash
+git clone https://github.com/saurabhdsh/ramp.git
+cd ramp
+bash scripts/setup_azure.sh
+```
+
+The script installs Docker if it is missing, writes `.env` (new JWT secrets, `APP_URL` for this VM, Azure OpenAI endpoint `https://exxondemofdr.cognitiveservices.azure.com`, deployment `gpt-5-mini`), builds the stack, and waits until the site answers. It asks once for the Azure OpenAI key and does not print it. Press Enter to skip the key; the app still runs, and Ask RAMP uses its built-in answers until you set `AZURE_OPENAI_API_KEY` and run `sudo docker compose up -d`.
+
+Open **http://20.127.186.132:3100**. Sign in as `admin` / `Ramp@12345`. The NSG on `rapid-build-dev-server999_z1` must allow inbound TCP **3100**. Re-running the script does not replace an existing `.env` and does not wipe Postgres.
+
 ## Run locally
 
 ```bash
