@@ -17,7 +17,7 @@ export const RGS_FIELDS: FieldDef[] = [
   { field: "minExperience", label: "Min experience", aliases: ["min experience", "min exp", "minimum experience", "exp min", "experience from"] },
   { field: "maxExperience", label: "Max experience", aliases: ["max experience", "max exp", "maximum experience", "exp max", "experience to"] },
   { field: "grade", label: "Grade", aliases: ["grade", "band", "level", "job grade", "required grade", "grade band"] },
-  { field: "positions", label: "No. of positions", aliases: ["positions", "no of positions", "number of positions", "openings", "count", "qty", "quantity", "headcount", "no of resources", "open positions", "opportunity remaining headcount", "remaining headcount"] },
+  { field: "positions", label: "No. of positions", aliases: ["positions", "no of positions", "number of positions", "openings", "qty", "quantity", "no of resources", "open positions"] },
   { field: "startDate", label: "Required by / Start date", aliases: ["start date", "required by", "required date", "need by", "date required", "expected start date", "project start date", "rgs start date", "fulfilment date", "need date", "requirement start date"] },
   { field: "priority", label: "Priority", aliases: ["priority", "criticality", "urgency", "severity"] },
   { field: "status", label: "Status", aliases: ["status", "rgs status", "requirement status", "state", "stage"] },

@@ -73,7 +73,7 @@ describe("column auto-mapping", () => {
     expect(name("country")).toBe("Requirement Country");
     expect(name("workMode")).toBe("Onsite/ Offshore");
     expect(name("experience")).toBe("Total Experience");
-    expect(name("positions")).toBe("Opportunity Remaining Headcount");
+    expect(m.positions).toBeNull();
     expect(name("startDate")).toBe("Requirement Start Date");
     expect(name("status")).toBe("Requirement Status");
     expect(name("primarySkill")).toBe("Primary Competency Proficiency Details");

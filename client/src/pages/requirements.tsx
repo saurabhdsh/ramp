@@ -98,7 +98,6 @@ export function RequirementsPage() {
                 <th className={th}>Role & skills</th>
                 <th className={th}>Location / exp</th>
                 <th className={th}>Need by</th>
-                <th className={th}>Open</th>
                 <th className={th}>Talent pool</th>
                 <th className={th}>Best</th>
                 <th className={th}>Status</th>
@@ -134,9 +133,6 @@ export function RequirementsPage() {
                     </div>
                   </td>
                   <td className={td + " whitespace-nowrap"}>{fmtDate(r.startDate)}</td>
-                  <td className={td + " tabular"}>
-                    {r.positions - r.filled}/{r.positions}
-                  </td>
                   <td className={td}>
                     <div className="tabular text-[15px] font-semibold">{r.exact + r.strong + r.partial}</div>
                     <div className="text-[11px] text-[var(--ink-muted)]">can be mapped</div>
@@ -373,7 +369,6 @@ export function RequirementDetailPage() {
   const primaryChips = primaryText ? mandatory.filter((s) => primaryText.toLowerCase().includes(s.skill.name.toLowerCase())) : [];
   const mandatoryChips = mandatory.filter((s) => !primaryChips.some((p) => p.skillId === s.skillId));
   const counts = matches.data?.counts;
-  const open_ = r.positions - r.filled;
   const effWeights = weights ?? matches.data?.config.weights ?? {};
 
   return (
@@ -389,7 +384,7 @@ export function RequirementDetailPage() {
             <PriorityBadge priority={r.priority} />
             <RgsStatusBadge status={r.status} />
             <span>
-              {open_} of {r.positions} open · need by {fmtDate(r.startDate)} · {r.location ?? "Any location"} · {r.experience} · grade {r.grade ?? "any"}
+              Need by {fmtDate(r.startDate)} · {r.location ?? "Any location"} · {r.experience} · grade {r.grade ?? "any"}
             </span>
           </span>
         }
@@ -423,16 +418,10 @@ export function RequirementDetailPage() {
             label="Can be mapped"
             value={matches.data.mappable}
             hint={`of ${matches.data.poolSize} in the talent pool`}
-            tone={matches.data.mappable >= open_ ? "good" : matches.data.mappable > 0 ? "warn" : "bad"}
+            tone={matches.data.mappable > 0 ? "good" : "bad"}
           />
           <MetricCard label="Exact fit" value={counts?.EXACT ?? 0} hint="Every mandatory skill, experience and availability" tone="good" />
           <MetricCard label="Strong fit" value={counts?.STRONG ?? 0} hint="Most mandatory skills, small gaps" />
-          <MetricCard
-            label="Open positions"
-            value={open_}
-            hint={matches.data.mappable >= open_ ? "The pool covers this RGS" : "Fewer mappable people than open positions"}
-            tone={matches.data.mappable >= open_ ? "good" : "bad"}
-          />
         </div>
       )}
 

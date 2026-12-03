@@ -223,9 +223,8 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
           },
         });
         const mappable = req.poolExact + req.poolStrong + req.poolPartial;
-        const openSeats = Math.max(0, req.positions - req.filled);
         if (intent.kind === "RGS_STATUS") {
-          parts.push(`**RGS ${rgsId}** — ${req.title}${req.account ? ` for ${req.account}` : ""}. Status ${req.status.toLowerCase()}, ${openSeats} of ${req.positions} position(s) open${req.workMode ? `, ${req.workMode}` : ""}${req.location ? `, ${req.location}` : ""}. Needs ${mandatory.join(", ") || "no mandatory skills recorded"}; ${fmtExp(req.minExperience, req.maxExperience)}. From the whole talent pool, ${mappable} can be mapped: ${req.poolExact} exact, ${req.poolStrong} strong, ${req.poolPartial} partial. ${req.poolExact >= openSeats ? "Exact fits cover the open positions." : "Exact fits do not cover every open position."}`);
+          parts.push(`**RGS ${rgsId}** — ${req.title}${req.account ? ` for ${req.account}` : ""}. Status ${req.status.toLowerCase()}${req.workMode ? `, ${req.workMode}` : ""}${req.location ? `, ${req.location}` : ""}. Needs ${mandatory.join(", ") || "no mandatory skills recorded"}; ${fmtExp(req.minExperience, req.maxExperience)}. From the whole talent pool, ${mappable} can be mapped: ${req.poolExact} exact, ${req.poolStrong} strong, ${req.poolPartial} partial. ${req.poolExact >= 1 ? "At least one exact fit." : "No exact fit."}`);
           continue;
         }
         const live = await liveMatch(req.id, {}, 50);
@@ -237,12 +236,11 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
         const pmap = new Map(profRows.map((p) => [p.id, p]));
         const cards = shown.map((o) => toCard(o, pmap.get(o.profileId)!));
         blocks.push({ type: "profiles", title: `Profiles for RGS ${rgsId}`, rgsId, requirementId: req.id, items: cards });
-        let line = `**RGS ${rgsId}** (${req.title}, ${openSeats} open) — ${mappable} can be mapped (${exactCount} exact, ${live?.counts.STRONG ?? req.poolStrong} strong, ${live?.counts.PARTIAL ?? req.poolPartial} partial). `;
+        let line = `**RGS ${rgsId}** (${req.title}) — ${mappable} can be mapped (${exactCount} exact, ${live?.counts.STRONG ?? req.poolStrong} strong, ${live?.counts.PARTIAL ?? req.poolPartial} partial). `;
         if (!exactCount) line += `No exact match in the pool. `;
         if (cards.length) {
-          line += `Top picks: ${cards.slice(0, Math.max(openSeats, 3)).map((c) => `${c.name} (${c.employeeId}, ${c.score} · ${c.tier.toLowerCase()}${c.gaps.length ? `, gap: ${c.gaps.join("/")}` : ""})`).join("; ")}.`;
-          if (exactCount >= openSeats) line += ` Exact fits cover the open positions.`;
-          else if (exactCount) line += ` ${openSeats - exactCount} more position(s) need a strong or partial fit.`;
+          line += `Top picks: ${cards.slice(0, 3).map((c) => `${c.name} (${c.employeeId}, ${c.score} · ${c.tier.toLowerCase()}${c.gaps.length ? `, gap: ${c.gaps.join("/")}` : ""})`).join("; ")}.`;
+          if (exactCount) line += ` At least one exact fit.`;
         } else line += "Nobody in the talent pool meets the mandatory skills.";
         parts.push(line);
       }
@@ -339,11 +337,10 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
           rgsId: r.rgsId,
           title: r.title,
           priority: r.priority,
-          detail: `${r.poolExact + r.poolStrong + r.poolPartial} can be mapped · ${Math.max(0, r.positions - r.filled)} open · ${r.workMode ?? "—"} · ${r.location ?? "—"}`,
+          detail: `${r.poolExact + r.poolStrong + r.poolPartial} can be mapped · ${r.workMode ?? "—"} · ${r.location ?? "—"}`,
         })),
       });
-      const positions = rows.reduce((s, r) => s + Math.max(0, r.positions - r.filled), 0);
-      answer = `${total} open RGS match${intent.account ? ` ${intent.account}` : ""}${intent.location ? ` in ${intent.location}` : ""}${intent.workMode ? `, ${intent.workMode}` : ""}. The first ${rows.length} have ${positions} open positions.`;
+      answer = `${total} open RGS match${intent.account ? ` ${intent.account}` : ""}${intent.location ? ` in ${intent.location}` : ""}${intent.workMode ? `, ${intent.workMode}` : ""}.`;
       break;
     }
     case "GAP_RGS": {
@@ -352,11 +349,11 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
         include: { skills: { where: { importance: "MANDATORY" }, include: { skill: true } } },
         orderBy: [{ priority: "asc" }, { startDate: "asc" }],
       });
-      const gaps = reqs.filter((r) => r.poolExact + r.poolStrong < Math.max(0, r.positions - r.filled));
+      const gaps = reqs.filter((r) => r.poolExact + r.poolStrong < 1);
       blocks.push({
         type: "requirements",
         title: "RGS the pool cannot fulfil",
-        items: gaps.slice(0, 25).map((r) => ({ id: r.id, rgsId: r.rgsId, title: r.title, priority: r.priority, detail: `${r.poolExact + r.poolStrong} exact or strong for ${Math.max(0, r.positions - r.filled)} open · needs ${r.skills.map((s) => s.skill.name).join(", ")}` })),
+        items: gaps.slice(0, 25).map((r) => ({ id: r.id, rgsId: r.rgsId, title: r.title, priority: r.priority, detail: `${r.poolExact + r.poolStrong} exact or strong · needs ${r.skills.map((s) => s.skill.name).join(", ")}` })),
       });
       answer = gaps.length
         ? `${gaps.length} of ${reqs.length} active RGS don't have enough exact or strong profiles in the pool (${(() => {
@@ -391,18 +388,15 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
         prisma.profile.count({ where: { isActive: true, status: "BENCH" } }),
         prisma.requirement.count({ where: { status: { in: [...ACTIVE_RGS_STATUSES] }, matches: { some: { tier: "EXACT" } } } }),
       ]);
-      const [positions, offshore, onsite] = await Promise.all([
-        prisma.requirement.aggregate({ where: { status: { in: [...ACTIVE_RGS_STATUSES] } }, _sum: { positions: true, filled: true } }),
+      const [offshore, onsite] = await Promise.all([
         prisma.requirement.count({ where: { status: { in: [...ACTIVE_RGS_STATUSES] }, workMode: { contains: "offshore", mode: "insensitive" } } }),
         prisma.requirement.count({ where: { status: { in: [...ACTIVE_RGS_STATUSES] }, workMode: { contains: "onsite", mode: "insensitive" }, NOT: { workMode: { contains: "offshore", mode: "insensitive" } } } }),
       ]);
-      const openPositions = Math.max(0, (positions._sum.positions ?? 0) - (positions._sum.filled ?? 0));
       blocks.push({
         type: "stats",
         title: "Open RGS and talent pool",
         items: [
           { label: "Open RGS", value: open },
-          { label: "Open positions", value: openPositions },
           { label: "Offshore", value: offshore },
           { label: "Onsite", value: onsite },
           { label: "Talent pool", value: pool },
@@ -410,7 +404,7 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
           { label: "Open RGS with an exact fit", value: exactRgs },
         ],
       });
-      answer = `There are ${open} open RGS and ${openPositions} open positions (${offshore} offshore, ${onsite} onsite). The talent pool has ${pool} people, ${bench} of them available. ${exactRgs} open RGS have at least one exact fit.`;
+      answer = `There are ${open} open RGS (${offshore} offshore, ${onsite} onsite). The talent pool has ${pool} people, ${bench} of them available. ${exactRgs} open RGS have at least one exact fit.`;
     }
   }
 

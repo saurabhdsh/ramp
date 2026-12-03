@@ -63,7 +63,7 @@ pipelineRouter.get(
     let seats = 0;
     for (const r of reqs) {
       if (r.status !== "OPEN" && r.status !== "SOURCING" && r.status !== "PROPOSED") continue;
-      const open = Math.max(0, r.positions - r.filled);
+      const open = 1;
       seats += open;
       columns[r.status].push({
         id: r.id,
@@ -188,6 +188,6 @@ async function syncRequirement(requirementId: string) {
   const selected = r.pipeline.filter((p) => p.stage === "SELECTED").length;
   const proposed = r.pipeline.some((p) => p.stage === "PROPOSED" || p.stage === "INTERVIEW");
   const sourcing = r.pipeline.some((p) => p.stage === "SHORTLISTED");
-  const status = selected >= r.positions ? "FULFILLED" : proposed ? "PROPOSED" : sourcing ? "SOURCING" : "OPEN";
-  await prisma.requirement.update({ where: { id: r.id }, data: { filled: Math.min(selected, r.positions), status } });
+  const status = selected >= 1 ? "FULFILLED" : proposed ? "PROPOSED" : sourcing ? "SOURCING" : "OPEN";
+  await prisma.requirement.update({ where: { id: r.id }, data: { filled: selected >= 1 ? 1 : 0, status } });
 }

@@ -417,7 +417,7 @@ export function PipelinePage() {
         <Link to="/requirements?status=OPEN" className="block"><MetricCard label="Open" value={counts.open} hint="Not yet being worked" /></Link>
         <Link to="/requirements?status=SOURCING" className="block"><MetricCard label="In progress" value={counts.inProgress} hint="Sourcing from the talent pool" /></Link>
         <Link to="/requirements?status=PROPOSED" className="block"><MetricCard label="Proposed" value={counts.proposed} hint="A person has been proposed" /></Link>
-        <MetricCard label="Can be mapped" value={counts.mappable} hint={`Exact or strong fit, each person once · ${counts.seats} open seats`} tone={counts.mappable ? "good" : undefined} />
+        <MetricCard label="Can be mapped" value={counts.mappable} hint={`Exact or strong fit, each person once · ${counts.seats} open RGS`} tone={counts.mappable ? "good" : undefined} />
       </div>
       <input className={inputClass + " w-full max-w-md"} placeholder="Search an RGS, account, or person…" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="grid items-start gap-4 xl:grid-cols-3">
@@ -438,7 +438,6 @@ export function PipelinePage() {
                     <div className="flex items-center gap-2">
                       <PriorityBadge priority={c.priority} />
                       <Link to={`/requirements/${c.id}`} className="font-mono text-[13px] font-semibold text-[var(--accent)]">{c.rgsId}</Link>
-                      <span className="ml-auto tabular text-[11px] text-[var(--ink-muted)]">{c.open} open</span>
                     </div>
                     <div className="mt-1 text-[13px] font-medium leading-snug">{c.title}</div>
                     <div className="mt-0.5 truncate text-[11px] text-[var(--ink-muted)]">{[c.account, c.location].filter(Boolean).join(" · ") || "—"}</div>

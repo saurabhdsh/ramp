@@ -51,8 +51,7 @@ export function DashboardPage() {
       <section className="space-y-3">
         <h2 className="text-[13px] font-semibold">Open RGS</h2>
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <Link to="/requirements" className="block"><MetricCard label="Open RGS" value={m.activeRgs} hint="Active rows on the open RGS sheet" /></Link>
-          <Link to="/requirements" className="block"><MetricCard label="Open positions" value={m.openPositions} hint="Opportunity remaining headcount" /></Link>
+          <Link to="/requirements" className="block"><MetricCard label="Open RGS" value={m.activeRgs} hint="One count per row on the open RGS sheet" /></Link>
           <Link to="/requirements?status=OPEN" className="block"><MetricCard label="Open" value={m.rgsOpen} hint="Requirement status: Open" /></Link>
           <Link to="/requirements?status=SOURCING" className="block"><MetricCard label="In progress" value={m.rgsInProgress} hint="Requirement status: In Progress" /></Link>
           <Link to="/requirements?status=PROPOSED" className="block"><MetricCard label="Proposed" value={m.rgsProposed} hint="Requirement status: Proposed" /></Link>
@@ -106,7 +105,7 @@ export function DashboardPage() {
                 <YAxis type="category" dataKey="skill" width={110} tick={{ fontSize: 11, fill: "#1d1d1f" }} />
                 <Tooltip cursor={{ fill: "rgba(0,0,0,0.03)" }} contentStyle={{ borderRadius: 12, border: "1px solid #e8e8ed", fontSize: 12 }} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar dataKey="demand" name="Open positions" fill="#1d1d1f" radius={[0, 4, 4, 0]} barSize={8} />
+                <Bar dataKey="demand" name="Open RGS" fill="#1d1d1f" radius={[0, 4, 4, 0]} barSize={8} />
                 <Bar dataKey="supply" name="Available + releasing" fill="#0071e3" radius={[0, 4, 4, 0]} barSize={8} />
               </BarChart>
             </ResponsiveContainer>

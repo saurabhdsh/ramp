@@ -185,13 +185,13 @@ export function InsightsPage() {
       <PageHeader
         eyebrow="Intelligence"
         title="Skill demand & supply"
-        subtitle="Mandatory skills on open RGS, against people who are available or releasing. A seat that asks for several skills is counted under each one, so the gaps are not added into a seat total."
+        subtitle="Mandatory skills on open RGS, against people who are available or releasing. Each open RGS is counted once under a skill. The bars are RGS, not a headcount from the sheet."
       />
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <MetricCard label="Open seats" value={d.openSeats} hint="Opportunity remaining headcount" />
+        <MetricCard label="Open RGS" value={d.openSeats} hint="One count per row on the open RGS sheet" />
         <MetricCard label="Skills on open RGS" value={demanded.length} hint="Mandatory skills" />
-        <MetricCard label="Short of people" value={shortages.length} tone={shortages.length ? "warn" : "good"} hint="Available people are fewer than the seats asking" />
-        <MetricCard label="Widest gap" value={widest ? widest.gap : 0} tone={widest ? "bad" : "good"} hint={widest ? `${widest.name} · more seats than available people` : "Available people cover every skill"} />
+        <MetricCard label="Short of people" value={shortages.length} tone={shortages.length ? "warn" : "good"} hint="Available people are fewer than the open RGS asking" />
+        <MetricCard label="Widest gap" value={widest ? widest.gap : 0} tone={widest ? "bad" : "good"} hint={widest ? `${widest.name} · more open RGS than available people` : "Available people cover every skill"} />
       </div>
       <div className="grid gap-6 xl:grid-cols-[1.3fr_1fr]">
         <Card title="Demand vs supply">
@@ -203,7 +203,7 @@ export function InsightsPage() {
                 <YAxis tick={{ fontSize: 11, fill: "#86868b" }} />
                 <Tooltip contentStyle={{ borderRadius: 12, border: "1px solid #e8e8ed", fontSize: 12 }} />
                 <Legend verticalAlign="top" wrapperStyle={{ fontSize: 11 }} />
-                <Bar dataKey="demand" name="Seats asking" fill="#1d1d1f" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="demand" name="Open RGS" fill="#1d1d1f" radius={[4, 4, 0, 0]} />
                 <Bar dataKey="supply" name="Available people" fill="#0071e3" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
@@ -239,7 +239,6 @@ export function InsightsPage() {
               <th className={th}>Skill</th>
               <th className={th}>Category</th>
               <th className={th}>Open RGS</th>
-              <th className={th}>Seats asking</th>
               <th className={th}>Also listed</th>
               <th className={th}>Available</th>
               <th className={th}>Allocated</th>
@@ -256,7 +255,6 @@ export function InsightsPage() {
                 </td>
                 <td className={td + " text-[var(--ink-muted)]"}>{r.category}</td>
                 <td className={td + " tabular"}>{r.rgs}</td>
-                <td className={td + " tabular"}>{r.demand}</td>
                 <td className={td + " tabular text-[var(--ink-muted)]"}>{r.wanted || "—"}</td>
                 <td className={td + " tabular"}>{r.supply}</td>
                 <td className={td + " tabular text-[var(--ink-muted)]"}>{r.allocated}</td>

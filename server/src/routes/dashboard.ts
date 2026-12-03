@@ -26,20 +26,19 @@ dashboardRouter.get(
       prisma.pipelineEntry.groupBy({ by: ["stage"], _count: true }),
     ]);
 
-    const openPositions = reqs.reduce((s, r) => s + Math.max(0, r.positions - r.filled), 0);
+    // One open RGS row is one requirement. Do not add Opportunity Remaining Headcount.
     const coverage = reqs.map((r) => {
       const exact = r.poolExact;
       const strong = r.poolStrong;
       const partial = r.poolPartial;
-      const open = Math.max(0, r.positions - r.filled);
-      return { ...r, exact, strong, open, best: r.matches[0]?.score ?? 0, fulfillable: exact >= open ? "EXACT" : exact + strong >= open ? "STRONG" : exact + strong + partial > 0 ? "PARTIAL" : "NONE" };
+      return { ...r, exact, strong, open: 1, best: r.matches[0]?.score ?? 0, fulfillable: exact >= 1 ? "EXACT" : strong >= 1 ? "STRONG" : partial > 0 ? "PARTIAL" : "NONE" };
     });
     const fulfil = { EXACT: 0, STRONG: 0, PARTIAL: 0, NONE: 0 } as Record<string, number>;
     coverage.forEach((c) => (fulfil[c.fulfillable] += 1));
 
     // demand vs supply by mandatory skill
     const demand = new Map<string, number>();
-    reqs.forEach((r) => r.skills.forEach((s) => demand.set(s.skill.name, (demand.get(s.skill.name) ?? 0) + Math.max(1, r.positions - r.filled))));
+    reqs.forEach((r) => r.skills.forEach((s) => demand.set(s.skill.name, (demand.get(s.skill.name) ?? 0) + 1)));
     const topSkills = [...demand.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([n]) => n);
     const supplyRows = topSkills.length
       ? await prisma.profileSkill.groupBy({
@@ -86,7 +85,7 @@ dashboardRouter.get(
     res.json({
       metrics: {
         activeRgs: reqs.length,
-        openPositions,
+        openPositions: reqs.length,
         pool: Object.values(statusCount).reduce((a, b) => a + b, 0),
         bench: available,
         releasing,

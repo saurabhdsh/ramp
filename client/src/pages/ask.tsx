@@ -100,7 +100,7 @@ function BlockView({ b }: { b: Block }) {
           <RgsStatusBadge status={r.status} />
         </div>
         <div className="mt-1 text-[12px] text-[var(--ink-muted)]">
-          {r.account} · {r.location ?? "Any location"} · {r.experience} · Grade {r.grade ?? "any"} · {r.positions} position(s)
+          {r.account} · {r.location ?? "Any location"} · {r.experience} · Grade {r.grade ?? "any"}
         </div>
         <div className="mt-2 flex flex-wrap gap-1">
           {r.mandatory.map((s) => (

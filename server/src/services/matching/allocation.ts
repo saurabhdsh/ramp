@@ -43,7 +43,7 @@ export async function planAllocation(opts: { minTier?: MatchTier } = {}): Promis
   const slots = new Map<string, number>();
   const hadCandidates = new Set<string>();
   for (const r of reqs) {
-    const open = Math.max(0, r.positions - r.filled - r.pipeline.length);
+    const open = r.pipeline.length ? 0 : 1;
     slots.set(r.id, open);
     if (!open) continue;
     const outcomes = matchRequirement(toRequirementInput(r), pool, index, cfg, 100_000).filter(
@@ -59,7 +59,7 @@ export async function planAllocation(opts: { minTier?: MatchTier } = {}): Promis
 
   const assignments: AllocationPlan["assignments"] = reqs
     .map((r) => {
-      const open = Math.max(0, r.positions - r.filled - r.pipeline.length);
+      const open = r.pipeline.length ? 0 : 1;
       const ps = picks.get(r.id) ?? [];
       const unfilled = open - ps.length;
       return {

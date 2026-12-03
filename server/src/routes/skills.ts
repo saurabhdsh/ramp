@@ -104,11 +104,10 @@ skillsRouter.get(
     const demand = new Map<string, { positions: number; rgs: number; wanted: number }>();
     for (const d of demandRows) {
       const cur = demand.get(d.skillId) ?? { positions: 0, rgs: 0, wanted: 0 };
-      const open = Math.max(0, d.requirement.positions - d.requirement.filled);
       if (d.importance === "MANDATORY") {
-        cur.positions += open;
+        cur.positions += 1;
         cur.rgs += 1;
-      } else cur.wanted += open;
+      } else cur.wanted += 1;
       demand.set(d.skillId, cur);
     }
     const byId = new Map(skillRows.map((s) => [s.id, s]));
@@ -152,7 +151,7 @@ skillsRouter.get(
       }
       return { skill: s.name, gap: s.gap, feeders: [...feeders.values()].sort((a, b) => b.weight - a.weight).slice(0, 3) };
     });
-    const openSeats = seatRows.reduce((sum, r) => sum + Math.max(0, r.positions - r.filled), 0);
+    const openSeats = seatRows.length;
     res.json({ rows, upskill, openSeats });
   }),
 );
