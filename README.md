@@ -86,10 +86,6 @@ Each upload replaces that list. People missing from a talent-pool file leave the
 
 ## AI
 
-`AI_PROVIDER=none` (the default) is fully functional. Ask RAMP uses a rule-based intent parser, and every answer is composed from engine output. With `openai` (including Azure OpenAI through `OPENAI_BASE_URL`) or `anthropic`, the LLM adds:
+Ask RAMP never calls Azure OpenAI or any other model. The question, RGS IDs, skills, open positions, people, and SOP text stay on the VM. The answer is built from the sheets already stored there.
 
-1. Skill extraction from JD-only RGS rows
-2. Better intent parsing for free-form questions
-3. A recruiter-style rationale and recommendation on the workbench, plus a narrative answer in Ask RAMP
-
-The LLM never ranks or selects people. It only sees candidates the engine already returned. Any answer that cites an employee or RGS ID outside that set is discarded in favour of the deterministic answer. Sheet text is passed as delimited data with an instruction not to follow anything inside it.
+With `openai`, `azure`, or `anthropic`, a model is used only outside Ask: reading skills from a job description that has no skill columns, turning an uploaded SOP into matching rules, and writing a short rationale on the workbench for people the engine has already ranked. It never ranks or selects people.
