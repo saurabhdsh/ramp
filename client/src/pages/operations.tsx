@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { FileSpreadsheet, Upload } from "lucide-react";
 import { api, downloadFile } from "../lib/api";
+import { useAuth } from "../stores/auth";
 import type { Tier } from "../lib/types";
 import {
   Button, Card, EmptyState, ErrorState, MetricCard, PageHeader, PriorityBadge, ScoreBar, Skeleton, TierBadge, Toggle, inputClass, selectClass, td, th,
@@ -560,15 +561,40 @@ function ImportWizard({ kind, onDone }: { kind: "RGS" | "POOL"; onDone: () => vo
 
 export function ImportsPage() {
   const qc = useQueryClient();
+  const { can } = useAuth();
   const history = useQuery({ queryKey: ["imports"], queryFn: () => api<Batch[]>("/api/imports") });
   const done = () => qc.invalidateQueries();
+  const reset = useMutation({
+    mutationFn: () => api<{ requirements: number; profiles: number }>("/api/imports/reset", { method: "POST" }),
+    onSuccess: () => done(),
+  });
   return (
     <div className="space-y-6">
       <PageHeader
         eyebrow="Data"
         title="Imports"
         subtitle="Upload your own open-RGS sheet and your own talent-pool sheet. Each file replaces that list, so the sample rows do not stay in the counts."
+        actions={
+          can("settings:write") ? (
+            <Button
+              variant="danger"
+              disabled={reset.isPending}
+              onClick={() => {
+                if (!confirm("Delete every open RGS and every person in the talent pool? Every count goes to 0. Users and matching rules stay.")) return;
+                reset.mutate();
+              }}
+            >
+              {reset.isPending ? "Clearing…" : "Reset all data"}
+            </Button>
+          ) : undefined
+        }
       />
+      {reset.data && !reset.isPending && (
+        <p className="text-[12px] text-emerald-700">
+          Cleared {reset.data.requirements} RGS and {reset.data.profiles} people. Every count is 0.
+        </p>
+      )}
+      {reset.error && <ErrorState error={reset.error} />}
       <div className="grid gap-6 xl:grid-cols-2">
         <ImportWizard kind="RGS" onDone={done} />
         <ImportWizard kind="POOL" onDone={done} />

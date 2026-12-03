@@ -8,6 +8,7 @@ import { audit } from "../lib/audit.js";
 import { badRequest, notFound } from "../lib/errors.js";
 import { requirePermission } from "../middleware/auth.js";
 import { commitImport, previewImport } from "../services/ingest/importer.js";
+import { clearImportedData } from "../services/ingest/reset.js";
 import { templateWorkbook } from "../services/export/excel.js";
 
 export const importsRouter = Router();
@@ -70,6 +71,16 @@ importsRouter.get(
       select: { id: true, kind: true, fileName: true, sheetName: true, status: true, totalRows: true, inserted: true, updated: true, failed: true, newSkills: true, createdAt: true, finishedAt: true, createdBy: { select: { name: true } } },
     });
     res.json(rows);
+  }),
+);
+
+importsRouter.post(
+  "/reset",
+  requirePermission("settings:write"),
+  h(async (req, res) => {
+    const cleared = await clearImportedData();
+    await audit(req.user!.id, "import.reset", "ImportBatch", "all", cleared);
+    res.json({ ok: true, ...cleared });
   }),
 );
 

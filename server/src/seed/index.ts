@@ -14,6 +14,7 @@ import { normKey } from "../services/skills/normalizer.js";
 import { DEFAULT_CONFIG } from "../services/matching/engine.js";
 import { invalidateSkillIndex } from "../services/skills/index.js";
 import { commitImport } from "../services/ingest/importer.js";
+import { dataWasCleared } from "../services/settings/index.js";
 
 async function seedUsers() {
   const users: { email: string; name: string; role: "SUPER_ADMIN" | "RMG_MANAGER" | "RMG_ANALYST" | "VIEWER"; password: string }[] = [
@@ -65,6 +66,7 @@ async function seedSamples() {
   const candidates = [path.resolve(here, "../../../samples"), path.resolve(here, "../../samples"), "/app/samples"];
   const dir = candidates.find((d) => fs.existsSync(d));
   if (!dir) return console.warn("samples folder not found; skipping sample data");
+  if (await dataWasCleared()) return console.log("imported data was cleared; sample sheets stay out");
   if ((await prisma.profile.count()) > 0) return console.log("pool already populated; skipping samples");
   const admin = await prisma.user.findUnique({ where: { email: env.SEED_SUPERADMIN_EMAIL } });
   for (const [kind, file] of [["POOL", "Talent_Pool_Sample.xlsx"], ["RGS", "RGS_Open_Requirements_Sample.xlsx"]] as const) {

@@ -26,6 +26,23 @@ export async function saveMatchConfig(next: MatchConfig) {
   });
 }
 
+const CLEARED_KEY = "data.cleared";
+
+/** Set by Reset. Stops the next server start from loading the sample sheets back in. */
+export async function dataWasCleared(): Promise<boolean> {
+  const row = await prisma.setting.findUnique({ where: { key: CLEARED_KEY } });
+  const value = row?.value as { cleared?: boolean } | null;
+  return value?.cleared === true;
+}
+
+export async function markDataCleared() {
+  await prisma.setting.upsert({
+    where: { key: CLEARED_KEY },
+    update: { value: { cleared: true } },
+    create: { key: CLEARED_KEY, value: { cleared: true } },
+  });
+}
+
 const ASK_KEY = "ask.openai";
 
 /** Ask stays on the VM unless an admin has turned this on. Default is off. */

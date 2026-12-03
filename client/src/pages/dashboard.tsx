@@ -134,7 +134,7 @@ export function DashboardPage() {
               ))}
             </ul>
           ) : (
-            <p className="text-[13px] text-[var(--ink-muted)]">Every open RGS has an exact or strong person in the talent pool.</p>
+            <p className="text-[13px] text-[var(--ink-muted)]">{m.activeRgs === 0 ? "No open RGS loaded." : "Every open RGS has an exact or strong person in the talent pool."}</p>
           )}
       </Card>
     </div>
