@@ -8,7 +8,7 @@ import { askUsesOpenAI, getMatchConfig } from "../settings/index.js";
 import { complete, extractJson, providerLabel } from "../ai/provider.js";
 import { matchRequirement, type MatchOutcome, type RequirementInput } from "../matching/engine.js";
 import { ACTIVE_RGS_STATUSES, liveMatch, loadPool, matchesForProfile } from "../matching/service.js";
-import { parseIntentRules, type Intent } from "./intent.js";
+import { bestAccountName, extractAccountPhrase, parseIntentRules, type Intent } from "./intent.js";
 
 export type ProfileCard = {
   profileId: string;
@@ -181,6 +181,41 @@ function groundedRewrite(model: string, local: string) {
   return text;
 }
 
+function mentionedAccount(question: string, name: string): boolean {
+  const trimmed = name.trim();
+  if (trimmed.length < 3) return false;
+  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|[^A-Za-z0-9])${escaped}(?:$|[^A-Za-z0-9])`, "i").test(question);
+}
+
+/** "from Humana" counts that customer's open RGS, with or without the Ask switch. */
+async function applyNamedAccount(question: string, intent: Intent): Promise<Intent> {
+  if (!/\b(rgs|requirements?|demands?|openings?)\b/i.test(question)) return intent;
+  if (intent.kind !== "OVERVIEW" && intent.kind !== "LIST_RGS" && intent.kind !== "SEARCH_PROFILES") return intent;
+  const phrase = extractAccountPhrase(question);
+  let account: string | null = null;
+  if (phrase) {
+    const names = await prisma.requirement.findMany({
+      where: { account: { contains: phrase, mode: "insensitive" } },
+      distinct: ["account"],
+      select: { account: true },
+    });
+    account = bestAccountName(phrase, names.flatMap((n) => (n.account ? [n.account] : []))) ?? phrase;
+  } else {
+    const names = await prisma.requirement.findMany({
+      where: { account: { not: null } },
+      distinct: ["account"],
+      select: { account: true },
+    });
+    account = names
+      .flatMap((n) => (n.account ? [n.account] : []))
+      .filter((name) => mentionedAccount(question, name))
+      .sort((a, b) => b.length - a.length)[0] ?? null;
+  }
+  if (!account) return intent;
+  return { ...intent, kind: "LIST_RGS", account };
+}
+
 export async function ask(question: string, userId?: string): Promise<AskResponse> {
   const t0 = Date.now();
   const index = await getSkillIndex();
@@ -201,6 +236,7 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
     intent = refined.intent;
     usedModel = refined.called;
   }
+  intent = await applyNamedAccount(question, intent);
 
   const blocks: AskResponse["blocks"] = [];
   let answer = "";
@@ -329,18 +365,24 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
         select: { id: true, rgsId: true, title: true, account: true, location: true, workMode: true, status: true, positions: true, filled: true, poolExact: true, poolStrong: true, poolPartial: true, priority: true },
       });
       const total = await prisma.requirement.count({ where });
-      blocks.push({
-        type: "requirements",
-        title: "Open RGS",
-        items: rows.map((r) => ({
-          id: r.id,
-          rgsId: r.rgsId,
-          title: r.title,
-          priority: r.priority,
-          detail: `${r.poolExact + r.poolStrong + r.poolPartial} can be mapped · ${r.workMode ?? "—"} · ${r.location ?? "—"}`,
-        })),
-      });
-      answer = `${total} open RGS match${intent.account ? ` ${intent.account}` : ""}${intent.location ? ` in ${intent.location}` : ""}${intent.workMode ? `, ${intent.workMode}` : ""}.`;
+      const title = intent.account ? `Open RGS for ${intent.account}` : "Open RGS";
+      blocks.push({ type: "stats", title, items: [{ label: "Open RGS", value: total }] });
+      if (rows.length) {
+        blocks.push({
+          type: "requirements",
+          title,
+          items: rows.map((r) => ({
+            id: r.id,
+            rgsId: r.rgsId,
+            title: r.title,
+            priority: r.priority,
+            detail: `${r.poolExact + r.poolStrong + r.poolPartial} can be mapped · ${r.workMode ?? "—"} · ${r.location ?? "—"}`,
+          })),
+        });
+      }
+      answer = intent.account
+        ? `${intent.account} has ${total} open RGS${intent.workMode ? ` that are ${intent.workMode}` : ""}${intent.location ? ` in ${intent.location}` : ""}.`
+        : `${total} open RGS match${intent.location ? ` in ${intent.location}` : ""}${intent.workMode ? `, ${intent.workMode}` : ""}.`;
       break;
     }
     case "GAP_RGS": {

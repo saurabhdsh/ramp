@@ -27,6 +27,37 @@ export type Intent = {
   availableOnly: boolean;
 };
 
+const ACCOUNT_STOP = new Set([
+  "open", "rgs", "requirement", "requirements", "demand", "demands", "opening", "openings",
+  "the", "a", "an", "all", "me", "us", "them", "offshore", "onsite", "remote",
+  "skill", "skills", "people", "pool", "status", "proposed", "available",
+]);
+
+/** Customer named after from / for / account, e.g. "open requirements from Humana". */
+export function extractAccountPhrase(q: string): string | null {
+  const m = /\b(?:from|for|at|under|of|account|customer|client)\s+([A-Za-z][A-Za-z0-9&.\-]*(?:\s+[A-Za-z0-9&.\-]+){0,4})/i.exec(q);
+  if (!m) return null;
+  const cut = m[1].replace(/\s+(open|rgs|requirements?|demands?|openings?|has|have|with|in|on|and|that|which)\b.*$/i, "").trim();
+  const words = cut.split(/\s+/).filter((w) => w && !ACCOUNT_STOP.has(w.toLowerCase()));
+  const phrase = words.join(" ");
+  if (phrase.length < 3 || ACCOUNT_STOP.has(phrase.toLowerCase())) return null;
+  return phrase;
+}
+
+export function bestAccountName(phrase: string, names: string[]): string | null {
+  const p = phrase.toLowerCase();
+  const exact = names.find((n) => n.toLowerCase() === p);
+  if (exact) return exact;
+  const ranked = names
+    .filter((n) => n.toLowerCase().includes(p))
+    .sort((a, b) => {
+      const as = a.toLowerCase().startsWith(p) ? 0 : 1;
+      const bs = b.toLowerCase().startsWith(p) ? 0 : 1;
+      return as - bs || a.length - b.length;
+    });
+  return ranked[0] ?? null;
+}
+
 export function extractIdTokens(q: string): string[] {
   const out = new Set<string>();
   for (const m of q.matchAll(/\b([A-Z]{0,6}[-_]?\d{4,12}(?:[-_][A-Z0-9]+)?)\b/gi)) out.add(m[1]);
