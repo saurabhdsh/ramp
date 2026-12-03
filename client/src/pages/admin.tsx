@@ -347,12 +347,17 @@ const ROLES = ["SUPER_ADMIN", "ADMIN", "RMG_MANAGER", "RMG_ANALYST", "VIEWER"];
 
 export function UsersPage() {
   const qc = useQueryClient();
+  const me = useAuth((s) => s.user);
+  const superAdmin = me?.role === "SUPER_ADMIN";
   const q = useQuery({ queryKey: ["users"], queryFn: () => api<{ id: string; email: string; name: string; role: string; isActive: boolean; lastLoginAt: string | null }[]>("/api/admin/users") });
   const [form, setForm] = useState({ email: "", name: "", role: "RMG_ANALYST", password: "" });
+  const [passwords, setPasswords] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState("");
   const create = useMutation({
     mutationFn: () => api("/api/admin/users", { method: "POST", body: JSON.stringify(form) }),
     onSuccess: () => {
       setForm({ email: "", name: "", role: "RMG_ANALYST", password: "" });
+      setNotice("User created. You can reset that password at any time.");
       qc.invalidateQueries({ queryKey: ["users"] });
     },
   });
@@ -360,9 +365,28 @@ export function UsersPage() {
     mutationFn: (b: { id: string; body: Record<string, unknown> }) => api(`/api/admin/users/${b.id}`, { method: "PATCH", body: JSON.stringify(b.body) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["users"] }),
   });
+  const resetPassword = useMutation({
+    mutationFn: (b: { id: string; name: string; password: string }) => api(`/api/admin/users/${b.id}`, { method: "PATCH", body: JSON.stringify({ password: b.password }) }),
+    onSuccess: (_d, b) => {
+      setPasswords((p) => ({ ...p, [b.id]: "" }));
+      setNotice(`Password reset for ${b.name}.`);
+    },
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => api(`/api/admin/users/${id}`, { method: "DELETE" }),
+    onSuccess: () => {
+      setNotice("User deleted.");
+      qc.invalidateQueries({ queryKey: ["users"] });
+    },
+  });
   return (
     <div className="space-y-6">
-      <PageHeader eyebrow="Control" title="Users" subtitle="Role-based access. RMG managers own imports and pipeline; analysts match and shortlist; viewers read." />
+      <PageHeader
+        eyebrow="Control"
+        title="Users"
+        subtitle={superAdmin ? "As super admin you can reset your own password and the password of any user you create, and you can delete other users." : "Role-based access. RMG managers own imports and pipeline; analysts match and shortlist; viewers read."}
+      />
+      {notice && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-[13px] text-emerald-800">{notice}</div>}
       <div className="grid gap-6 xl:grid-cols-[1fr_340px]">
         <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-white">
           <table className="w-full">
@@ -372,13 +396,15 @@ export function UsersPage() {
                 <th className={th}>Role</th>
                 <th className={th}>Last sign-in</th>
                 <th className={th}>Active</th>
+                {superAdmin && <th className={th}>Password</th>}
+                {superAdmin && <th className={th} />}
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--line-soft)]">
               {q.data?.map((u) => (
                 <tr key={u.id}>
                   <td className={td}>
-                    <div className="font-medium">{u.name}</div>
+                    <div className="font-medium">{u.name}{u.id === me?.id ? " · you" : ""}</div>
                     <div className="text-[11px] text-[var(--ink-muted)]">{u.email}</div>
                   </td>
                   <td className={td}>
@@ -392,11 +418,50 @@ export function UsersPage() {
                   <td className={td}>
                     <Toggle checked={u.isActive} onChange={(v) => update.mutate({ id: u.id, body: { isActive: v } })} label="" />
                   </td>
+                  {superAdmin && (
+                    <td className={td}>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="password"
+                          className={inputClass + " w-40"}
+                          placeholder={u.id === me?.id ? "New password" : "Reset password"}
+                          value={passwords[u.id] ?? ""}
+                          onChange={(e) => setPasswords((p) => ({ ...p, [u.id]: e.target.value }))}
+                        />
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={resetPassword.isPending || (passwords[u.id] ?? "").length < 10}
+                          onClick={() => resetPassword.mutate({ id: u.id, name: u.name, password: passwords[u.id] ?? "" })}
+                        >
+                          Reset
+                        </Button>
+                      </div>
+                    </td>
+                  )}
+                  {superAdmin && (
+                    <td className={td + " text-right"}>
+                      {u.id !== me?.id && (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          disabled={remove.isPending}
+                          onClick={() => {
+                            if (confirm(`Delete ${u.name}? They will no longer be able to sign in.`)) remove.mutate(u.id);
+                          }}
+                        >
+                          Delete
+                        </Button>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
-          {update.error && <div className="p-3"><ErrorState error={update.error} /></div>}
+          {(update.error || resetPassword.error || remove.error) && (
+            <div className="p-3"><ErrorState error={update.error || resetPassword.error || remove.error} /></div>
+          )}
         </div>
         <Card title="Add user">
           <form

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { h } from "../lib/http.js";
 import { prisma } from "../lib/prisma.js";
 import { audit } from "../lib/audit.js";
-import { badRequest } from "../lib/errors.js";
+import { badRequest, notFound } from "../lib/errors.js";
 import { validate } from "../middleware/error.js";
 import { requirePermission } from "../middleware/auth.js";
 import { hashPassword } from "../services/auth/authService.js";
@@ -49,14 +49,47 @@ adminRouter.patch(
   validate(z.object({ role: z.enum(ROLES).optional(), isActive: z.boolean().optional(), password: pwRule.optional(), name: z.string().optional() })),
   h(async (req, res) => {
     if (req.params.id === req.user!.id && (req.body.isActive === false || req.body.role)) throw badRequest("You cannot change your own role or disable yourself");
+    if (req.body.password && req.user!.role !== "SUPER_ADMIN") throw badRequest("Only a super admin can reset a password");
+    const existing = await prisma.user.findUnique({ where: { id: req.params.id }, select: { id: true } });
+    if (!existing) throw notFound("User not found");
     const data: Record<string, unknown> = { ...req.body };
     if (req.body.password) {
       data.passwordHash = await hashPassword(req.body.password);
+      data.failedLogins = 0;
+      data.lockedUntil = null;
       delete data.password;
     }
     const u = await prisma.user.update({ where: { id: req.params.id }, data });
+    if (req.body.password) {
+      await prisma.refreshToken.updateMany({ where: { userId: u.id, revokedAt: null }, data: { revokedAt: new Date() } });
+    }
     await audit(req.user!.id, "user.update", "User", u.id, { ...req.body, password: req.body.password ? "***" : undefined });
     res.json({ id: u.id, role: u.role, isActive: u.isActive });
+  }),
+);
+
+adminRouter.delete(
+  "/users/:id",
+  requirePermission("user:manage"),
+  h(async (req, res) => {
+    if (req.user!.role !== "SUPER_ADMIN") throw badRequest("Only a super admin can delete a user");
+    if (req.params.id === req.user!.id) throw badRequest("You cannot delete your own account");
+    const existing = await prisma.user.findUnique({ where: { id: req.params.id }, select: { id: true, email: true, role: true } });
+    if (!existing) throw notFound("User not found");
+    if (existing.role === "SUPER_ADMIN") {
+      const others = await prisma.user.count({ where: { role: "SUPER_ADMIN", id: { not: existing.id } } });
+      if (others === 0) throw badRequest("The last super admin cannot be deleted");
+    }
+    await prisma.$transaction([
+      prisma.pipelineEntry.updateMany({ where: { ownerId: existing.id }, data: { ownerId: null } }),
+      prisma.importBatch.updateMany({ where: { createdById: existing.id }, data: { createdById: null } }),
+      prisma.auditEvent.updateMany({ where: { actorId: existing.id }, data: { actorId: null } }),
+      prisma.askLog.updateMany({ where: { userId: existing.id }, data: { userId: null } }),
+      prisma.refreshToken.deleteMany({ where: { userId: existing.id } }),
+      prisma.user.delete({ where: { id: existing.id } }),
+    ]);
+    await audit(req.user!.id, "user.delete", "User", existing.id, { email: existing.email, role: existing.role });
+    res.status(204).end();
   }),
 );
 
