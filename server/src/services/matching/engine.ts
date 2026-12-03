@@ -9,6 +9,7 @@
 import type { AvailabilityStatus, MatchTier, PipelineStage, SkillImportance } from "../../generated/prisma/client.js";
 import type { SkillIndex } from "../skills/normalizer.js";
 import { CITY_ALIASES, CITY_COUNTRY, METRO_CLUSTERS } from "../skills/taxonomy.js";
+import { DEFAULT_SOP, type SopDocument, type SopRules } from "./sop.js";
 
 export type MatchWeights = {
   mandatory: number;
@@ -29,6 +30,9 @@ export type MatchConfig = {
   releaseWindowDays: number;
   includeAllocated: boolean;
   includeStretch: boolean;
+  /** Extra eligibility from Matching settings or an uploaded SOP. Defaults remove nobody. */
+  sop: SopRules;
+  sopDocument: SopDocument | null;
 };
 
 export const DEFAULT_CONFIG: MatchConfig = {
@@ -39,6 +43,8 @@ export const DEFAULT_CONFIG: MatchConfig = {
   releaseWindowDays: 30,
   includeAllocated: false,
   includeStretch: false,
+  sop: DEFAULT_SOP,
+  sopDocument: null,
 };
 
 export type RequirementInput = {
@@ -120,9 +126,11 @@ export function scoreSkill(
   minProficiency: number | null,
   profileSkills: Map<string, ProfileSkillInput>,
   index: SkillIndex,
+  floor: number | null = null,
 ): { kind: SkillMatchKind; credit: number; via?: string; proficiency?: number; years?: number | null } {
+  const meetsFloor = (prof: number | undefined) => !floor || (prof ?? 0) >= floor;
   const direct = profileSkills.get(reqSkillId);
-  if (direct) {
+  if (direct && meetsFloor(direct.proficiency)) {
     return { kind: "exact", credit: proficiencyFactor(direct.proficiency, minProficiency), proficiency: direct.proficiency, years: direct.years };
   }
   let best: { kind: SkillMatchKind; credit: number; via?: string; proficiency?: number; years?: number | null } = { kind: "missing", credit: 0 };
@@ -135,8 +143,10 @@ export function scoreSkill(
   // profile has a specialisation of the required skill (needs AWS, has AWS Lambda)
   for (const d of index.descendants(reqSkillId)) {
     const ps = profileSkills.get(d);
-    if (ps) consider("specialization", 0.9 * proficiencyFactor(ps.proficiency, minProficiency), d);
+    if (ps && meetsFloor(ps.proficiency)) consider("specialization", 0.9 * proficiencyFactor(ps.proficiency, minProficiency), d);
   }
+  // A proficiency floor is a bar on the required skill. A broader or related skill does not clear it.
+  if (floor) return { ...best, credit: round(best.credit, 3) };
   // profile has the broader skill (needs Spring Boot, has Spring Framework / Java)
   index.ancestors(reqSkillId).forEach((a, depth) => {
     const ps = profileSkills.get(a);
@@ -162,42 +172,42 @@ export function scoreExperience(
   min: number | null,
   max: number | null,
   expHigh: number | null = null,
-): { score: number; detail: string } | null {
+): { score: number; detail: string; outside: number | null } | null {
   if (min === null && max === null) return null;
-  if (exp === null) return { score: 0.5, detail: "Experience not on profile" };
+  if (exp === null) return { score: 0.5, detail: "Experience not on profile", outside: null };
   const lo = exp;
   const hi = expHigh != null && expHigh > exp ? expHigh : exp;
   const reqLo = min ?? 0;
   const reqHi = max ?? Number.POSITIVE_INFINITY;
   if (hi >= reqLo && lo <= reqHi) {
-    if (hi === lo) return { score: 1, detail: max === null ? `${exp} yrs meets ${min}+ yrs` : `${exp} yrs within ${min ?? 0}–${max} yrs` };
-    return { score: 1, detail: `${lo}–${hi} yrs overlaps ${min ?? 0}${max === null ? "+" : `–${max}`} yrs` };
+    if (hi === lo) return { score: 1, detail: max === null ? `${exp} yrs meets ${min}+ yrs` : `${exp} yrs within ${min ?? 0}–${max} yrs`, outside: 0 };
+    return { score: 1, detail: `${lo}–${hi} yrs overlaps ${min ?? 0}${max === null ? "+" : `–${max}`} yrs`, outside: 0 };
   }
   if (hi < reqLo) {
     const short = reqLo - hi;
-    return { score: clamp(1 - short * 0.25), detail: `${round(short)} yr below the ${reqLo} yr minimum` };
+    return { score: clamp(1 - short * 0.25), detail: `${round(short)} yr below the ${reqLo} yr minimum`, outside: round(short) };
   }
   const over = lo - (max as number);
-  return { score: clamp(1 - over * 0.08, 0.5), detail: `${round(over)} yr above range (overqualified)` };
+  return { score: clamp(1 - over * 0.08, 0.5), detail: `${round(over)} yr above range (overqualified)`, outside: round(over) };
 }
 
-export function scoreGrade(profileGrade: string | null, reqGrade: string | null, ladder: string[]): { score: number; detail: string } | null {
+export function scoreGrade(profileGrade: string | null, reqGrade: string | null, ladder: string[]): { score: number; detail: string; bands: number | null } | null {
   if (!reqGrade) return null;
   const reqs = reqGrade
     .split(/[/,|]|\bor\b|\s-\s/i)
     .map((g) => g.trim().toUpperCase())
     .filter(Boolean);
-  if (!profileGrade) return { score: 0.5, detail: "Grade not on profile" };
+  if (!profileGrade) return { score: 0.5, detail: "Grade not on profile", bands: null };
   const pg = profileGrade.trim().toUpperCase();
-  if (reqs.includes(pg)) return { score: 1, detail: `Grade ${pg} matches` };
+  if (reqs.includes(pg)) return { score: 1, detail: `Grade ${pg} matches`, bands: 0 };
   const L = ladder.map((g) => g.toUpperCase());
   const pi = L.indexOf(pg);
   const dists = reqs.map((r) => L.indexOf(r)).filter((i) => i >= 0 && pi >= 0).map((i) => pi - i);
-  if (!dists.length) return { score: 0.3, detail: `Grade ${pg} vs ${reqGrade}` };
+  if (!dists.length) return { score: 0.3, detail: `Grade ${pg} vs ${reqGrade}`, bands: null };
   const d = dists.reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a));
   const abs = Math.abs(d);
   const score = abs === 1 ? 0.6 : abs === 2 ? 0.25 : 0;
-  return { score, detail: `Grade ${pg} is ${abs} band${abs > 1 ? "s" : ""} ${d > 0 ? "above" : "below"} ${reqGrade}` };
+  return { score, detail: `Grade ${pg} is ${abs} band${abs > 1 ? "s" : ""} ${d > 0 ? "above" : "below"} ${reqGrade}`, bands: abs };
 }
 
 export function normaliseCities(text: string | null): { cities: string[]; any: boolean; countries: string[] } {
@@ -285,6 +295,9 @@ export function scoreAvailability(
 
 export function matchProfile(req: RequirementInput, p: ProfileInput, index: SkillIndex, cfg: MatchConfig, now = new Date()): MatchOutcome | null {
   if (!p.isActive) return null;
+  const sop = { ...DEFAULT_SOP, ...(cfg.sop ?? {}) };
+  if (sop.pool === "bench_only" && p.status !== "BENCH") return null;
+  if (sop.pool === "bench_releasing" && p.status !== "BENCH" && p.status !== "RELEASING") return null;
   const flags: string[] = [];
 
   // Engagements on other RGS
@@ -308,14 +321,15 @@ export function matchProfile(req: RequirementInput, p: ProfileInput, index: Skil
     des = [];
   }
   const evidence: SkillEvidence[] = [];
-  const evalSet = (set: typeof mand) =>
+  const evalSet = (set: typeof mand, strict: boolean) =>
     set.map((s) => {
-      const r = scoreSkill(s.skillId, s.minProficiency, p.skills, index);
+      let r = scoreSkill(s.skillId, s.minProficiency, p.skills, index, sop.minProficiency);
+      if (strict && (r.kind === "parent" || r.kind === "related")) r = { ...r, kind: "missing", credit: 0 };
       evidence.push({ skillId: s.skillId, name: index.name(s.skillId), importance: s.importance, ...r });
       return r.credit;
     });
-  const mandCredits = evalSet(mand);
-  const desCredits = evalSet(des);
+  const mandCredits = evalSet(mand, sop.mandatoryDirectOnly);
+  const desCredits = evalSet(des, false);
   const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
   const mandatoryCoverage = mand.length ? avg(mandCredits) : 0;
   if (mand.length && mandatoryCoverage < cfg.minMandatoryCoverage) return null;
@@ -331,10 +345,16 @@ export function matchProfile(req: RequirementInput, p: ProfileInput, index: Skil
     components.push({ key: "desired", label: "Desired skills", score: d, weight: W.desired, detail: `${dHeld}/${des.length} held` });
   }
   const exp = scoreExperience(p.totalExperience, req.minExperience, req.maxExperience, p.experienceMax);
-  if (exp) components.push({ key: "experience", label: "Experience", score: exp.score, weight: W.experience, detail: exp.detail });
+  if (exp && sop.experience === "in_band" && exp.outside !== 0) return null;
+  if (exp && sop.experience === "tolerance" && (exp.outside == null || exp.outside > sop.experienceYears)) return null;
   const grade = scoreGrade(p.grade, req.grade, cfg.gradeLadder);
-  if (grade) components.push({ key: "grade", label: "Grade", score: grade.score, weight: W.grade, detail: grade.detail });
+  if (grade && sop.grade === "exact" && grade.bands !== 0) return null;
+  if (grade && sop.grade === "within_bands" && (grade.bands == null || grade.bands > sop.gradeBands)) return null;
   const loc = scoreLocation(p.location, p.country, req.location, req.country, req.workMode);
+  if (loc && sop.location === "same_city" && loc.score < 1) return null;
+  if (loc && sop.location === "same_country" && loc.score <= 0.2) return null;
+  if (exp) components.push({ key: "experience", label: "Experience", score: exp.score, weight: W.experience, detail: exp.detail });
+  if (grade) components.push({ key: "grade", label: "Grade", score: grade.score, weight: W.grade, detail: grade.detail });
   if (loc) components.push({ key: "location", label: "Location", score: loc.score, weight: W.location, detail: loc.detail });
   components.push({ key: "availability", label: "Availability", score: avail.score, weight: W.availability, detail: avail.detail });
 

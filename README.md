@@ -26,7 +26,7 @@ See [`ARCHITECTURE.md`](ARCHITECTURE.md), [`DATA_MODEL.md`](DATA_MODEL.md) and [
 | Portfolio allocation: assigns contested people across RGS by fit × priority | **Allocation planner** |
 | Demand vs supply per skill, shortage skills, upskilling feeders | **Skill demand & supply** |
 | Excel export of the ranked shortlist for an RGS (for the account / DM) | Workbench → Export |
-| RBAC, audit log, versioned imports, tunable scoring policy | **Users, Audit, Matching settings** |
+| RBAC, audit log, versioned imports, tunable scoring policy, and matching criteria from an uploaded SOP | **Users, Audit, Matching settings** |
 
 ## Run with Docker (recommended)
 

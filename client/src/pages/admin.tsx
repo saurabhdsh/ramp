@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { useAuth } from "../stores/auth";
@@ -198,20 +198,78 @@ function SkillEditor({ skill, all, onSaved }: { skill: SkillRow; all: SkillRow[]
 
 /* ── Matching settings ─────────────────────────────────────────────── */
 
+type SopRules = {
+  location: "flexible" | "same_country" | "same_city";
+  grade: "flexible" | "within_bands" | "exact";
+  gradeBands: 1 | 2;
+  experience: "flexible" | "in_band" | "tolerance";
+  experienceYears: number;
+  mandatoryDirectOnly: boolean;
+  minProficiency: number | null;
+  pool: "standard" | "bench_releasing" | "bench_only";
+};
+type SopDocument = { fileName: string; uploadedAt: string; excerpt: string; rulesRead: string[]; notApplied: string[] };
 type Config = {
   weights: Record<string, number>; thresholds: { exact: number; strong: number; partial: number }; minMandatoryCoverage: number; gradeLadder: string[];
   releaseWindowDays: number; includeAllocated: boolean; includeStretch: boolean;
+  sop: SopRules; sopDocument: SopDocument | null;
 };
+
+function criteriaLines(sop: SopRules): string[] {
+  const lines: string[] = [];
+  if (sop.location === "same_city") lines.push("Only people in the same city as the RGS. A remote role stays open.");
+  if (sop.location === "same_country") lines.push("Only people in the same country as the RGS. Another city in that country still counts.");
+  if (sop.grade === "exact") lines.push("Grade must be the grade on the RGS.");
+  if (sop.grade === "within_bands") lines.push(`Grade may be up to ${sop.gradeBands} band${sop.gradeBands > 1 ? "s" : ""} above or below the RGS.`);
+  if (sop.experience === "in_band") lines.push("Experience must overlap the band on the RGS.");
+  if (sop.experience === "tolerance") lines.push(`Experience may sit up to ${sop.experienceYears} year${sop.experienceYears === 1 ? "" : "s"} outside the band.`);
+  if (sop.mandatoryDirectOnly) lines.push("A mandatory skill counts only when the person holds that skill or a narrower one.");
+  if (sop.minProficiency) lines.push(`A skill counts only at proficiency E${sop.minProficiency} or above.`);
+  if (sop.pool === "bench_only") lines.push("Only people on the bench.");
+  if (sop.pool === "bench_releasing") lines.push("Bench and releasing people. Allocated people are left out.");
+  if (!lines.length) lines.push("Standard matching. Scores apply, and nobody is removed by an extra rule.");
+  return lines;
+}
 const WEIGHT_LABEL: Record<string, string> = { mandatory: "Mandatory skills", desired: "Desired skills", experience: "Experience", grade: "Grade", location: "Location", availability: "Availability" };
 
 export function SettingsPage() {
+  const qc = useQueryClient();
   const { can } = useAuth();
+  const fileRef = useRef<HTMLInputElement>(null);
   const q = useQuery({ queryKey: ["settings"], queryFn: () => api<{ config: Config; ai: { enabled: boolean; provider: string; configured: string; asks: number; avgLatencyMs: number } }>("/api/admin/settings") });
   const [cfg, setCfg] = useState<Config | null>(null);
+  const [sopNote, setSopNote] = useState("");
   useEffect(() => {
     if (q.data) setCfg(q.data.config);
   }, [q.data]);
-  const save = useMutation({ mutationFn: () => api<{ rematch: { requirements: number; matches: number } }>("/api/admin/settings", { method: "PUT", body: JSON.stringify(cfg) }) });
+  const refresh = (config: Config) => {
+    setCfg(config);
+    qc.invalidateQueries({ queryKey: ["settings"] });
+    qc.invalidateQueries({ queryKey: ["pipeline"] });
+    qc.invalidateQueries({ queryKey: ["matches"] });
+  };
+  const save = useMutation({
+    mutationFn: () => api<{ rematch: { requirements: number; matches: number }; config: Config }>("/api/admin/settings", { method: "PUT", body: JSON.stringify(cfg) }),
+    onSuccess: (d) => refresh(d.config),
+  });
+  const upload = useMutation({
+    mutationFn: (file: File) => {
+      const fd = new FormData();
+      fd.append("file", file);
+      return api<{ config: Config; rematch: { requirements: number }; recognized: number; note: string }>("/api/admin/sop", { method: "POST", body: fd });
+    },
+    onSuccess: (d) => {
+      setSopNote(d.note);
+      refresh(d.config);
+    },
+  });
+  const clearSop = useMutation({
+    mutationFn: () => api<{ config: Config; rematch: { requirements: number } }>("/api/admin/sop", { method: "DELETE" }),
+    onSuccess: (d) => {
+      setSopNote("SOP removed. Matching is back to the criteria on this page, which are now the standard rules.");
+      refresh(d.config);
+    },
+  });
   if (q.isLoading || !cfg) return <Skeleton className="h-96" />;
   if (q.error) return <ErrorState error={q.error} />;
   const editable = can("settings:write");
@@ -264,6 +322,135 @@ export function SettingsPage() {
           </div>
         </Card>
       </div>
+      <Card
+        title="Matching criteria"
+        actions={
+          editable ? (
+            <Button size="sm" variant="ghost" onClick={() => fileRef.current?.click()} disabled={upload.isPending}>
+              {upload.isPending ? "Reading SOP…" : "Upload SOP"}
+            </Button>
+          ) : undefined
+        }
+      >
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".pdf,.docx,.txt,.md,application/pdf"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) upload.mutate(file);
+          }}
+        />
+        <p className="-mt-2 text-[12.5px] leading-relaxed text-[var(--ink-muted)]">
+          Set the rules yourself, or upload an SOP as Word, PDF, or text. RAMP reads the rules it can apply — city, grade, experience, mandatory skills, proficiency, and who is eligible — and re-matches every open RGS. A sentence it cannot apply is shown and is not used. The score itself stays calculated here, not by the document.
+        </p>
+        <div className="mt-4 grid gap-3 md:grid-cols-2">
+          <Field label="Where they can be mapped">
+            <select disabled={!editable} className={selectClass} value={cfg.sop.location} onChange={(e) => setCfg({ ...cfg, sop: { ...cfg.sop, location: e.target.value as SopRules["location"] } })}>
+              <option value="flexible">Any city — location only affects the score</option>
+              <option value="same_country">Same country as the RGS</option>
+              <option value="same_city">Same city as the RGS</option>
+            </select>
+          </Field>
+          <Field label="Grade">
+            <select disabled={!editable} className={selectClass} value={cfg.sop.grade} onChange={(e) => setCfg({ ...cfg, sop: { ...cfg.sop, grade: e.target.value as SopRules["grade"] } })}>
+              <option value="flexible">Any grade — it only affects the score</option>
+              <option value="within_bands">Within a set number of bands</option>
+              <option value="exact">Exact grade on the RGS</option>
+            </select>
+          </Field>
+          {cfg.sop.grade === "within_bands" && (
+            <Field label="Bands above or below">
+              <select disabled={!editable} className={selectClass} value={cfg.sop.gradeBands} onChange={(e) => setCfg({ ...cfg, sop: { ...cfg.sop, gradeBands: Number(e.target.value) as 1 | 2 } })}>
+                <option value={1}>1 band</option>
+                <option value={2}>2 bands</option>
+              </select>
+            </Field>
+          )}
+          <Field label="Experience">
+            <select disabled={!editable} className={selectClass} value={cfg.sop.experience} onChange={(e) => setCfg({ ...cfg, sop: { ...cfg.sop, experience: e.target.value as SopRules["experience"] } })}>
+              <option value="flexible">Any experience — it only affects the score</option>
+              <option value="in_band">Must overlap the band on the RGS</option>
+              <option value="tolerance">Allow a set number of years outside the band</option>
+            </select>
+          </Field>
+          {cfg.sop.experience === "tolerance" && (
+            <Field label="Years outside the band">
+              <select disabled={!editable} className={selectClass} value={cfg.sop.experienceYears} onChange={(e) => setCfg({ ...cfg, sop: { ...cfg.sop, experienceYears: Number(e.target.value) } })}>
+                {[0, 1, 2, 3, 4, 5].map((n) => (
+                  <option key={n} value={n}>{n}</option>
+                ))}
+              </select>
+            </Field>
+          )}
+          <Field label="Mandatory skills">
+            <select disabled={!editable} className={selectClass} value={cfg.sop.mandatoryDirectOnly ? "direct" : "related"} onChange={(e) => setCfg({ ...cfg, sop: { ...cfg.sop, mandatoryDirectOnly: e.target.value === "direct" } })}>
+              <option value="related">A broader or related skill can count</option>
+              <option value="direct">Must hold the skill, or a narrower one</option>
+            </select>
+          </Field>
+          <Field label="Minimum proficiency">
+            <select disabled={!editable} className={selectClass} value={cfg.sop.minProficiency ?? ""} onChange={(e) => setCfg({ ...cfg, sop: { ...cfg.sop, minProficiency: e.target.value ? Number(e.target.value) : null } })}>
+              <option value="">Any level</option>
+              {[1, 2, 3, 4, 5].map((n) => (
+                <option key={n} value={n}>E{n} or above</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Who can be mapped">
+            <select disabled={!editable} className={selectClass} value={cfg.sop.pool} onChange={(e) => setCfg({ ...cfg, sop: { ...cfg.sop, pool: e.target.value as SopRules["pool"] } })}>
+              <option value="standard">Bench, releasing, and allocated when the policy allows</option>
+              <option value="bench_releasing">Bench and releasing only</option>
+              <option value="bench_only">Bench only</option>
+            </select>
+          </Field>
+        </div>
+        <ul className="mt-4 space-y-1 text-[12.5px] text-[var(--ink)]">
+          {criteriaLines(cfg.sop).map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+        {editable && !cfg.sopDocument && criteriaLines(cfg.sop)[0] !== "Standard matching. Scores apply, and nobody is removed by an extra rule." && (
+          <Button size="sm" variant="ghost" className="mt-3" disabled={clearSop.isPending} onClick={() => confirm("Clear these criteria and go back to standard matching?") && clearSop.mutate()}>
+            Reset criteria
+          </Button>
+        )}
+        {cfg.sopDocument && (
+          <div className="mt-4 rounded-xl border border-[var(--line)] bg-[var(--bg-raised)] p-3 text-[12px]">
+            <div className="font-semibold">{cfg.sopDocument.fileName}</div>
+            <div className="text-[var(--ink-muted)]">Uploaded {new Date(cfg.sopDocument.uploadedAt).toLocaleString()}</div>
+            {cfg.sopDocument.rulesRead.length > 0 && (
+              <ul className="mt-2 space-y-1">
+                {cfg.sopDocument.rulesRead.map((line) => (
+                  <li key={line}>Applied: {line}</li>
+                ))}
+              </ul>
+            )}
+            {cfg.sopDocument.notApplied.length > 0 && (
+              <ul className="mt-2 space-y-1 text-[var(--ink-muted)]">
+                {cfg.sopDocument.notApplied.map((line) => (
+                  <li key={line}>Read, not applied: {line}</li>
+                ))}
+              </ul>
+            )}
+            {editable && (
+              <Button
+                size="sm"
+                variant="danger"
+                className="mt-3"
+                disabled={clearSop.isPending}
+                onClick={() => confirm("Remove this SOP and clear the criteria back to standard matching?") && clearSop.mutate()}
+              >
+                {clearSop.isPending ? "Removing…" : "Remove SOP"}
+              </Button>
+            )}
+          </div>
+        )}
+        {sopNote && <p className="mt-3 text-[12px] text-emerald-700">{sopNote}</p>}
+        {(upload.error || clearSop.error) && <div className="mt-3"><ErrorState error={upload.error || clearSop.error} /></div>}
+      </Card>
       <Card title="AI assistant">
         <div className="grid gap-3 text-[13px] md:grid-cols-4">
           <div>

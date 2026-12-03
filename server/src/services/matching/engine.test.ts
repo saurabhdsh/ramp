@@ -69,6 +69,33 @@ describe("matching", () => {
     const p = prof("F", [["java", 4], ["boot", 4], ["kafka", 4]], { engagements: [{ requirementId: "r2", rgsId: "X", stage: "SELECTED" }] });
     expect(matchProfile(req(), p, index, DEFAULT_CONFIG)).toBeNull();
   });
+  it("applies SOP gates for city, grade, experience, bench and direct skills", () => {
+    const skills: [string, number][] = [["java", 4], ["boot", 4], ["kafka", 4]];
+    const city = { ...DEFAULT_CONFIG, sop: { ...DEFAULT_CONFIG.sop, location: "same_city" as const } };
+    expect(matchProfile(req(), prof("city-fit", skills), index, city)?.tier).toBe("EXACT");
+    expect(matchProfile(req(), prof("city-out", skills, { location: "Chennai" }), index, city)).toBeNull();
+    expect(matchProfile(req({ location: "Bengaluru", country: "India" }), prof("alias", skills, { location: "Bangalore" }), index, city)?.profileId).toBe("alias");
+
+    const grade = { ...DEFAULT_CONFIG, sop: { ...DEFAULT_CONFIG.sop, grade: "exact" as const } };
+    expect(matchProfile(req(), prof("grade-out", skills, { grade: "C4" }), index, grade)).toBeNull();
+
+    const band = { ...DEFAULT_CONFIG, sop: { ...DEFAULT_CONFIG.sop, experience: "in_band" as const } };
+    expect(matchProfile(req(), prof("exp-out", skills, { totalExperience: 3 }), index, band)).toBeNull();
+    expect(matchProfile(req(), prof("exp-in", skills, { totalExperience: 6 }), index, band)).not.toBeNull();
+
+    const bench = { ...DEFAULT_CONFIG, sop: { ...DEFAULT_CONFIG.sop, pool: "bench_only" as const } };
+    expect(matchProfile(req(), prof("rel", skills, { status: "RELEASING" }), index, bench)).toBeNull();
+
+    const direct = { ...DEFAULT_CONFIG, sop: { ...DEFAULT_CONFIG.sop, mandatoryDirectOnly: true } };
+    const via = matchProfile(req(), prof("via", [["java", 4], ["boot", 4], ["rabbit", 4]]), index, direct);
+    expect(via?.gaps).toContain("Kafka");
+    expect(via?.partial.some((p) => p.includes("Kafka"))).toBe(false);
+
+    const floor = { ...DEFAULT_CONFIG, sop: { ...DEFAULT_CONFIG.sop, minProficiency: 4 } };
+    const onlyJava = req({ skills: [{ skillId: "java", importance: "MANDATORY", minProficiency: null }] });
+    expect(matchProfile(onlyJava, prof("low", [["java", 2]]), index, floor)).toBeNull();
+    expect(matchProfile(onlyJava, prof("high", [["java", 4]]), index, floor)?.tier).toBe("EXACT");
+  });
   it("demotes a profile proposed elsewhere out of EXACT", () => {
     const p = prof("G", [["java", 4], ["boot", 4], ["kafka", 4], ["aws", 4]], { engagements: [{ requirementId: "r2", rgsId: "4519002", stage: "PROPOSED" }] });
     const m = matchProfile(req(), p, index, DEFAULT_CONFIG)!;

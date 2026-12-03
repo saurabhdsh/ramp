@@ -63,7 +63,25 @@ Proficiency factor: if the RGS states a minimum, 1 when met, else −0.2 per lev
 
 Ranking within a result: tier → score → mandatory coverage → bench before releasing before allocated.
 
-## 6. Tuning guidance
+## 6. Matching criteria and SOPs
+
+Matching settings can add eligibility rules on top of the score. They remove a person before a tier is assigned. The default for every rule is off, which is the behaviour in the sections above.
+
+| Rule | Effect when set |
+|---|---|
+| Same city | Drop anyone who is not in the RGS city. Remote roles and "any location" still pass. Bengaluru and Bangalore are the same city. |
+| Same country | Drop a cross-border move. Another city in the same country still scores as today. |
+| Exact grade / within N bands | Drop a grade outside that window. A missing grade is dropped too. |
+| Experience in band / tolerance | Drop experience that does not overlap, or that sits further outside the band than the allowed years. |
+| Mandatory skill held directly | A broader or related skill does not count toward a mandatory skill. A narrower skill still does. |
+| Minimum proficiency | A skill below that E-level is not held. |
+| Bench only / bench and releasing | Drop everyone outside that availability. |
+
+An uploaded `.docx`, `.pdf`, or `.txt` SOP is read for these same rules. A later sentence overrides an earlier one. A line that does not map to a rule is kept on the page as "Read, not applied" and does not change a score. When a model is configured it may fill a rule the text parser missed. It cannot replace a rule the text already stated, and it never ranks people.
+
+Saving the criteria, uploading an SOP that contains at least one rule, or removing an SOP re-matches every open RGS. The allocation planner and Ask RAMP use the same rules.
+
+## 7. Tuning guidance
 
 - Accounts strict on location: raise Location to 20–25.
 - Bench burn-down drives: raise Availability. Bench people float up even with minor gaps.

@@ -174,7 +174,27 @@ type RgsDetail = {
   pipeline: { id: string; stage: Stage; notes: string | null; updatedAt: string; profile: { id: string; employeeId: string; name: string; grade: string | null }; owner: { name: string } | null }[];
   importBatch: { fileName: string; createdAt: string } | null;
 };
-type Matches = { poolSize: number; mappable: number; counts: Record<Tier, number>; items: MatchItem[]; config: { weights: Record<string, number> } };
+type MatchSop = {
+  location: string; grade: string; gradeBands: number; experience: string; experienceYears: number;
+  mandatoryDirectOnly: boolean; minProficiency: number | null; pool: string;
+};
+type Matches = { poolSize: number; mappable: number; counts: Record<Tier, number>; items: MatchItem[]; config: { weights: Record<string, number>; sop?: MatchSop } };
+
+function criteriaLine(sop?: MatchSop | null) {
+  if (!sop) return null;
+  const bits: string[] = [];
+  if (sop.location === "same_city") bits.push("same city");
+  if (sop.location === "same_country") bits.push("same country");
+  if (sop.grade === "exact") bits.push("exact grade");
+  if (sop.grade === "within_bands") bits.push(`grade within ${sop.gradeBands} band${sop.gradeBands > 1 ? "s" : ""}`);
+  if (sop.experience === "in_band") bits.push("experience inside the band");
+  if (sop.experience === "tolerance") bits.push(`experience within ${sop.experienceYears} year${sop.experienceYears === 1 ? "" : "s"} of the band`);
+  if (sop.mandatoryDirectOnly) bits.push("mandatory skills held directly");
+  if (sop.minProficiency) bits.push(`proficiency E${sop.minProficiency}+`);
+  if (sop.pool === "bench_only") bits.push("bench only");
+  if (sop.pool === "bench_releasing") bits.push("bench and releasing");
+  return bits.length ? bits.join(" · ") : null;
+}
 
 /** Exact open-RGS columns that feed the three skill cards. */
 const SKILL_SHEET = {
@@ -605,6 +625,9 @@ export function RequirementDetailPage() {
               <SlidersHorizontal size={13} /> Tune
             </Button>
           </div>
+          {criteriaLine(matches.data?.config.sop) && (
+            <p className="text-[12px] text-[var(--ink-muted)]">Matching criteria in effect: {criteriaLine(matches.data?.config.sop)}. Set these under Matching settings.</p>
+          )}
           {matches.data && items.length < (tierFilter === "ALL" ? matches.data.mappable + (includeStretch ? counts?.STRETCH ?? 0 : 0) : (counts?.[tierFilter as Tier] ?? 0)) && (
             <p className="text-[12px] text-[var(--ink-muted)]">
               Showing the best {items.length}. The count is everyone in the talent pool who can be mapped to this RGS.

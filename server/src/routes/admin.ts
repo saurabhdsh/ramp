@@ -1,4 +1,5 @@
 import { Router } from "express";
+import multer from "multer";
 import { z } from "zod";
 import { h } from "../lib/http.js";
 import { prisma } from "../lib/prisma.js";
@@ -8,6 +9,9 @@ import { validate } from "../middleware/error.js";
 import { requirePermission } from "../middleware/auth.js";
 import { hashPassword } from "../services/auth/authService.js";
 import { getMatchConfig, saveMatchConfig } from "../services/settings/index.js";
+import { DEFAULT_SOP } from "../services/matching/sop.js";
+import { extractSopText } from "../services/matching/sopFile.js";
+import { readSop } from "../services/matching/sopInterpret.js";
 import { rematch } from "../services/matching/service.js";
 import { aiEnabled, env } from "../config/env.js";
 import { providerLabel } from "../services/ai/provider.js";
@@ -121,6 +125,23 @@ adminRouter.get(
 );
 
 const weights = z.object({ mandatory: z.number().min(0).max(100), desired: z.number().min(0).max(100), experience: z.number().min(0).max(100), grade: z.number().min(0).max(100), location: z.number().min(0).max(100), availability: z.number().min(0).max(100) });
+const sopSchema = z.object({
+  location: z.enum(["flexible", "same_country", "same_city"]),
+  grade: z.enum(["flexible", "within_bands", "exact"]),
+  gradeBands: z.number().int().min(1).max(2),
+  experience: z.enum(["flexible", "in_band", "tolerance"]),
+  experienceYears: z.number().int().min(0).max(5),
+  mandatoryDirectOnly: z.boolean(),
+  minProficiency: z.number().int().min(1).max(5).nullable(),
+  pool: z.enum(["standard", "bench_releasing", "bench_only"]),
+});
+const sopDocumentSchema = z.object({
+  fileName: z.string().min(1).max(300),
+  uploadedAt: z.string().min(1).max(40),
+  excerpt: z.string().max(4000),
+  rulesRead: z.array(z.string().max(400)).max(20),
+  notApplied: z.array(z.string().max(400)).max(20),
+});
 
 adminRouter.put(
   "/settings",
@@ -134,16 +155,73 @@ adminRouter.put(
       releaseWindowDays: z.number().int().min(0).max(180),
       includeAllocated: z.boolean(),
       includeStretch: z.boolean(),
+      sop: sopSchema.optional(),
+      sopDocument: sopDocumentSchema.nullable().optional(),
     }),
   ),
   h(async (req, res) => {
     if (!(req.body.thresholds.exact >= req.body.thresholds.strong && req.body.thresholds.strong >= req.body.thresholds.partial)) {
       throw badRequest("Thresholds must satisfy exact ≥ strong ≥ partial");
     }
-    await saveMatchConfig(req.body);
-    await audit(req.user!.id, "settings.match", "Setting", "match.config", req.body);
+    const current = await getMatchConfig();
+    const next = {
+      ...req.body,
+      sop: req.body.sop ?? current.sop,
+      sopDocument: req.body.sopDocument === undefined ? current.sopDocument : req.body.sopDocument,
+    };
+    await saveMatchConfig(next);
+    await audit(req.user!.id, "settings.match", "Setting", "match.config", { ...next, sopDocument: next.sopDocument ? { fileName: next.sopDocument.fileName } : null });
     const rm = await rematch();
-    res.json({ ok: true, rematch: rm });
+    res.json({ ok: true, rematch: rm, config: await getMatchConfig() });
+  }),
+);
+
+const sopUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024, files: 1 } });
+
+adminRouter.post(
+  "/sop",
+  requirePermission("settings:write"),
+  sopUpload.single("file"),
+  h(async (req, res) => {
+    if (!req.file) throw badRequest("Attach an SOP file");
+    const text = await extractSopText(req.file.originalname, req.file.buffer);
+    const read = await readSop(text);
+    const current = await getMatchConfig();
+    const apply = read.recognized > 0;
+    const next = {
+      ...current,
+      ...(apply ? { sop: read.rules, ...(read.includeAllocated ? { includeAllocated: true } : {}) } : {}),
+      sopDocument: {
+        fileName: req.file.originalname,
+        uploadedAt: new Date().toISOString(),
+        excerpt: text.replace(/\s+/g, " ").trim().slice(0, 2000),
+        rulesRead: apply ? read.rulesRead : [],
+        notApplied: read.notApplied,
+      },
+    };
+    await saveMatchConfig(next);
+    await audit(req.user!.id, "settings.sop", "Setting", "match.config", { fileName: req.file.originalname, recognized: read.recognized, rules: read.rulesRead });
+    const rm = apply ? await rematch() : { requirements: 0, matches: 0 };
+    res.json({
+      config: await getMatchConfig(),
+      rematch: rm,
+      recognized: read.recognized,
+      note: apply
+        ? `Applied ${read.recognized} rule${read.recognized === 1 ? "" : "s"} from ${req.file.originalname}. Every open RGS was re-matched.`
+        : `No matching rule was found in ${req.file.originalname}. The criteria are unchanged.`,
+    });
+  }),
+);
+
+adminRouter.delete(
+  "/sop",
+  requirePermission("settings:write"),
+  h(async (req, res) => {
+    const current = await getMatchConfig();
+    await saveMatchConfig({ ...current, sop: DEFAULT_SOP, sopDocument: null });
+    await audit(req.user!.id, "settings.sop_clear", "Setting", "match.config", { fileName: current.sopDocument?.fileName ?? null });
+    const rm = await rematch();
+    res.json({ config: await getMatchConfig(), rematch: rm });
   }),
 );
 
