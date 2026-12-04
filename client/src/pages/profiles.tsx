@@ -11,7 +11,7 @@ import {
 
 type ProfileRow = {
   id: string; employeeId: string; name: string; grade: string | null; designation: string | null; totalExperience: number | null; location: string | null;
-  status: Availability; availableFrom: string | null; skills: { name: string; proficiency: number; isPrimary: boolean }[]; rgsMatches: number;
+  status: Availability; availableFrom: string | null; skills: { name: string; proficiency: number; isPrimary: boolean; matched?: boolean }[]; rgsMatches: number;
   engagements: { stage: Stage; rgsId: string }[];
 };
 
@@ -61,7 +61,7 @@ export function ProfilesPage() {
         }}
       >
         <input className={inputClass + " w-72"} placeholder="Name, employee ID, designation…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <input className={inputClass + " w-56"} placeholder="Skill (e.g. k8s, ReactJS)" value={skill} onChange={(e) => setSkill(e.target.value)} />
+        <input className={inputClass + " w-72"} placeholder="Skills, comma separated (Python, Dynatrace)" value={skill} onChange={(e) => setSkill(e.target.value)} />
         <select className={selectClass + " w-44"} value={status} onChange={(e) => set("status", e.target.value)}>
           <option value="">Any availability</option>
           <option value="BENCH">Bench</option>
@@ -109,7 +109,7 @@ export function ProfilesPage() {
                   <td className={td}>
                     <div className="flex max-w-[380px] flex-wrap gap-1">
                       {p.skills.map((s) => (
-                        <SkillChip key={s.name} name={s.name} kind={s.isPrimary ? "mandatory" : "neutral"} title={`L${s.proficiency}`} />
+                        <SkillChip key={s.name} name={s.name} kind={s.matched ? "matched" : s.isPrimary ? "mandatory" : "neutral"} title={s.matched ? `Matched · L${s.proficiency}` : `L${s.proficiency}`} />
                       ))}
                     </div>
                   </td>

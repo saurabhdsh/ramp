@@ -9,7 +9,22 @@ import { validate } from "../middleware/error.js";
 import { requirePermission } from "../middleware/auth.js";
 import { invalidatePool, matchesForProfile, rematch } from "../services/matching/service.js";
 import { getSkillIndex } from "../services/skills/index.js";
+import { holdsPhrase, skillClause, skillPhrases } from "../services/skills/poolSearch.js";
 import { qProf } from "../services/quarters/context.js";
+
+function orderedSkills<T extends { proficiency: number; skill: { name: string } }>(
+  skills: T[],
+  phrases: string[],
+  index: Awaited<ReturnType<typeof getSkillIndex>> | null,
+) {
+  const tagged = skills.map((skill) => ({
+    ...skill,
+    matched: Boolean(index && phrases.some((phrase) => holdsPhrase(skill.skill.name, skill.proficiency, phrase, index))),
+  }));
+  const matched = tagged.filter((skill) => skill.matched);
+  const rest = tagged.filter((skill) => !skill.matched);
+  return [...matched, ...rest].slice(0, Math.max(8, matched.length));
+}
 
 export const profilesRouter = Router();
 
@@ -26,11 +41,11 @@ profilesRouter.get(
     const where: Prisma.ProfileWhereInput = qProf({ isActive: req.query.inactive === "true" ? undefined : true });
     if (status) where.status = status as Prisma.EnumAvailabilityStatusFilter["equals"];
     if (location) where.location = { contains: location, mode: "insensitive" };
-    if (skill) {
-      const index = await getSkillIndex();
-      const sid = index.resolve(skill);
-      if (sid) where.skills = { some: { skillId: { in: [sid, ...index.descendants(sid)] } } };
-      else where.skillsRaw = { contains: skill, mode: "insensitive" };
+    const phrases = skill ? skillPhrases(skill) : [];
+    const index = phrases.length ? await getSkillIndex() : null;
+    if (index) {
+      const existing = Array.isArray(where.AND) ? where.AND : where.AND ? [where.AND] : [];
+      where.AND = [...existing, ...phrases.map((phrase) => skillClause(phrase, index))];
     }
     if (q) {
       where.OR = [
@@ -69,7 +84,7 @@ profilesRouter.get(
         location: p.location,
         status: p.status,
         availableFrom: p.availableFrom,
-        skills: p.skills.slice(0, 8).map((s) => ({ name: s.skill.name, proficiency: s.proficiency, isPrimary: s.isPrimary })),
+        skills: orderedSkills(p.skills, phrases, index).map((s) => ({ name: s.skill.name, proficiency: s.proficiency, isPrimary: s.isPrimary, matched: s.matched })),
         rgsMatches: p._count.matches,
         engagements: p.pipeline.map((e) => ({ stage: e.stage, rgsId: e.requirement.rgsId })),
       })),
