@@ -2,7 +2,9 @@ import { Prisma, type AvailabilityStatus, type MatchTier } from "../../generated
 import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../lib/logger.js";
 import { env } from "../../config/env.js";
+import { columnValue, sheetRecord } from "../ask/columns.js";
 import { getSkillIndex } from "../skills/index.js";
+import type { SkillIndex } from "../skills/normalizer.js";
 import { getMatchConfig } from "../settings/index.js";
 import { activeQuarterId } from "../quarters/context.js";
 import {
@@ -10,6 +12,7 @@ import {
   matchProfile,
   matchRequirement,
   rankMatches,
+  withoutPracticeSkill,
   type MatchConfig,
   type MatchOutcome,
   type ProfileInput,
@@ -17,6 +20,17 @@ import {
 } from "./engine.js";
 
 export const ACTIVE_RGS_STATUSES = ["OPEN", "SOURCING", "PROPOSED"] as const;
+
+/** Locked was stored as Open. Keep it out of the active demand list. */
+export function excludeSheetLocked(): Prisma.RequirementWhereInput {
+  return {
+    NOT: {
+      OR: ["lock", "Lock", "LOCK"].map((part) => ({
+        raw: { path: ["Requirement Status"], string_contains: part },
+      })),
+    },
+  };
+}
 
 const poolCache = new Map<string, { at: number; profiles: ProfileInput[] }>();
 const POOL_TTL_MS = 60_000;
@@ -63,7 +77,19 @@ export async function loadPool(force = false, quarterId = activeQuarterId()): Pr
 
 type ReqWithSkills = Prisma.RequirementGetPayload<{ include: { skills: true } }>;
 
-export function toRequirementInput(r: ReqWithSkills): RequirementInput {
+function practiceSkillIds(raw: unknown, index: SkillIndex): string[] {
+  const record = sheetRecord(raw);
+  const primary = columnValue(record, "Primary Competency Proficiency Details") || columnValue(record, "Primary Competency");
+  const ids: string[] = [];
+  for (const token of index.split(primary)) {
+    const id = index.resolve(token.token);
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+export function toRequirementInput(r: ReqWithSkills, index?: SkillIndex): RequirementInput {
+  const skills = r.skills.map((s) => ({ skillId: s.skillId, importance: s.importance, minProficiency: s.minProficiency }));
   return {
     id: r.id,
     rgsId: r.rgsId,
@@ -75,7 +101,7 @@ export function toRequirementInput(r: ReqWithSkills): RequirementInput {
     maxExperience: r.maxExperience,
     grade: r.grade,
     startDate: r.startDate,
-    skills: r.skills.map((s) => ({ skillId: s.skillId, importance: s.importance, minProficiency: s.minProficiency })),
+    skills: index ? withoutPracticeSkill(skills, practiceSkillIds(r.raw, index)) : skills,
   };
 }
 
@@ -95,7 +121,7 @@ export async function liveMatch(requirementId: string, overrides: Partial<MatchC
   const [pool, index] = await Promise.all([loadPool(false, req.quarterId), getSkillIndex()]);
   const allowed = statuses?.length ? new Set(statuses) : null;
   const eligible = allowed ? pool.filter((person) => allowed.has(person.status)) : pool;
-  const all = matchRequirement(toRequirementInput(req), eligible, index, cfg, FULL_POOL);
+  const all = matchRequirement(toRequirementInput(req, index), eligible, index, cfg, FULL_POOL);
   const counts = tally(all);
   return {
     requirement: req,
@@ -126,7 +152,7 @@ export async function rematch(requirementIds?: string[], quarterId = activeQuart
       r.country = country;
       await prisma.requirement.update({ where: { id: r.id }, data: { country } });
     }
-    const all = matchRequirement(toRequirementInput(r), pool, index, cfg, FULL_POOL);
+    const all = matchRequirement(toRequirementInput(r, index), pool, index, cfg, FULL_POOL);
     const counts = tally(all);
     const top = all.slice(0, env.MATCH_TOP_N);
     await prisma.$transaction([
@@ -164,7 +190,7 @@ export async function matchesForProfile(profileId: string, limit = 10) {
   });
   const results: { requirement: (typeof reqs)[number]; outcome: MatchOutcome }[] = [];
   for (const r of reqs) {
-    const o = matchProfile(toRequirementInput(r), profile, index, { ...cfg, includeAllocated: true, includeStretch: false });
+    const o = matchProfile(toRequirementInput(r, index), profile, index, { ...cfg, includeAllocated: true, includeStretch: false });
     if (o) results.push({ requirement: r, outcome: o });
   }
   const tierRank: Record<MatchTier, number> = { EXACT: 0, STRONG: 1, PARTIAL: 2, STRETCH: 3 };

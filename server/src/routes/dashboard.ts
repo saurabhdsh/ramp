@@ -29,7 +29,8 @@ dashboardRouter.get(
     ]);
 
     // One open RGS row is one requirement. Do not add Opportunity Remaining Headcount.
-    const coverage = reqs.map((r) => {
+    const openReqs = reqs.filter((r) => !/lock/i.test(sheetRequirementStatus(r.raw, r.status)));
+    const coverage = openReqs.map((r) => {
       const exact = r.poolExact;
       const strong = r.poolStrong;
       const partial = r.poolPartial;
@@ -40,7 +41,7 @@ dashboardRouter.get(
 
     // demand vs supply by mandatory skill
     const demand = new Map<string, number>();
-    reqs.forEach((r) => r.skills.forEach((s) => demand.set(s.skill.name, (demand.get(s.skill.name) ?? 0) + 1)));
+    openReqs.forEach((r) => r.skills.forEach((s) => demand.set(s.skill.name, (demand.get(s.skill.name) ?? 0) + 1)));
     const topSkills = [...demand.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([n]) => n);
     const holdings = topSkills.length
       ? await prisma.profileSkill.findMany({
@@ -57,6 +58,8 @@ dashboardRouter.get(
     for (const r of reqs) {
       const requirementStatus = sheetRequirementStatus(r.raw, r.status);
       requirementStatusCounts.set(requirementStatus, (requirementStatusCounts.get(requirementStatus) ?? 0) + 1);
+    }
+    for (const r of openReqs) {
       if (r.status === "OPEN") sheet.open += 1;
       else if (r.status === "SOURCING") sheet.inProgress += 1;
       else if (r.status === "PROPOSED") sheet.proposed += 1;
@@ -80,15 +83,15 @@ dashboardRouter.get(
       { bucket: "31–60 d", count: 0 },
       { bucket: "60+ d", count: 0 },
     ];
-    reqs.forEach((r) => {
+    openReqs.forEach((r) => {
       const d = (now - r.createdAt.getTime()) / 86400_000;
       aging[d <= 15 ? 0 : d <= 30 ? 1 : d <= 60 ? 2 : 3].count += 1;
     });
 
     res.json({
       metrics: {
-        activeRgs: reqs.length,
-        openPositions: reqs.length,
+        activeRgs: openReqs.length,
+        openPositions: openReqs.length,
         pool: Object.values(statusCount).reduce((a, b) => a + b, 0),
         bench: available,
         releasing,
@@ -99,8 +102,8 @@ dashboardRouter.get(
         rgsProposed: sheet.proposed,
         offshore: sheet.offshore,
         onsite: sheet.onsite,
-        exactCoverage: reqs.length ? Math.round((fulfil.EXACT / reqs.length) * 100) : 0,
-        p1Open: reqs.filter((r) => r.priority === "P1").length,
+        exactCoverage: openReqs.length ? Math.round((fulfil.EXACT / openReqs.length) * 100) : 0,
+        p1Open: openReqs.filter((r) => r.priority === "P1").length,
       },
       requirementStatuses: [...requirementStatusCounts.entries()]
         .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))

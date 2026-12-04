@@ -731,16 +731,18 @@ async function answerCanMap(employeeIds: string[], rgsIds: string[]): Promise<{ 
       if (!req) continue;
       const requestId = spokenRgs(req.raw, req.rgsId);
       const label = requestId !== req.rgsId ? `${requestId} (Requirement Id ${req.rgsId})` : requestId;
-      const mandatory = req.skills.filter((s) => s.importance === "MANDATORY").map((s) => s.skill.name);
       if (!person) {
         parts.push(`${emp} is not in the talent pool, so they cannot be mapped to RGS ${label}.`);
         blocks.push({ type: "stats", title: `RGS ${requestId}`, items: [{ label: "Employee", value: emp }, { label: "In the talent pool", value: "No" }] });
         continue;
       }
-      const outcome = matchProfile(toRequirementInput(req), person, index, cfg);
+      const askedSkills = toRequirementInput(req, index);
+      const mandatoryIds = new Set(askedSkills.skills.filter((skill) => skill.importance === "MANDATORY").map((skill) => skill.skillId));
+      const askedNames = req.skills.filter((skill) => mandatoryIds.has(skill.skillId)).map((skill) => skill.skill.name);
+      const outcome = matchProfile(askedSkills, person, index, cfg);
       const held = [...person.skills.entries()].map(([id, ps]) => ({ name: index.name(id), level: heldLevel(index.name(id), ps.proficiency) }));
       const notes: string[] = [];
-      for (const skill of mandatory) {
+      for (const skill of askedNames) {
         const asked = skillAsk(skill);
         const best = held.filter((row) => skillAsk(row.name).base === asked.base).sort((a, b) => b.level - a.level)[0];
         if (!best) notes.push(`does not hold ${skill}`);

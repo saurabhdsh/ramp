@@ -420,6 +420,22 @@ export function matchProfile(req: RequirementInput, p: ProfileInput, index: Skil
   };
 }
 
+/**
+ * A practice name such as Digital is not the skill the role asks for when a specific
+ * skill is also mandatory. It stays on the requirement as desired context.
+ */
+export function withoutPracticeSkill<T extends { skillId: string; importance: "MANDATORY" | "DESIRED" }>(
+  skills: T[],
+  practiceSkillIds: string[],
+): T[] {
+  const practice = new Set(practiceSkillIds);
+  const hasSpecific = skills.some((skill) => skill.importance === "MANDATORY" && !practice.has(skill.skillId));
+  if (!practice.size || !hasSpecific) return skills;
+  return skills.map((skill) =>
+    skill.importance === "MANDATORY" && practice.has(skill.skillId) ? { ...skill, importance: "DESIRED" } : skill,
+  );
+}
+
 const TIER_ORDER: Record<MatchTier, number> = { EXACT: 0, STRONG: 1, PARTIAL: 2, STRETCH: 3 };
 const STATUS_ORDER: Record<AvailabilityStatus, number> = { BENCH: 0, RELEASING: 1, ALLOCATED: 2, NOTICE: 3, UNAVAILABLE: 4 };
 

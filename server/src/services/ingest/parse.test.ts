@@ -35,6 +35,8 @@ describe("parsers", () => {
     expect(parseRequirementStatus("Proposed")).toBe("PROPOSED");
     expect(parseRequirementStatus("Closed/WON")).toBe("FULFILLED");
     expect(parseRequirementStatus("Closed - Fulfilled")).toBe("FULFILLED");
+    expect(parseRequirementStatus("Locked")).toBe("ON_HOLD");
+    expect(parseRequirementStatus("LOCKED")).toBe("ON_HOLD");
     expect(blankIfPlaceholder("Not Available")).toBeNull();
     expect(staffingLocation("Offshore", "HYDERABAD", "Atlanta", "HYDERABAD")).toBe("HYDERABAD");
     expect(staffingLocation("Onsite", "HYDERABAD", "Atlanta", "HYDERABAD")).toBe("Atlanta");

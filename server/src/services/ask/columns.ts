@@ -470,8 +470,7 @@ export function columnValue(record: Record<string, string>, header: string): str
   return key ? record[key] : "";
 }
 
-/** The words in the Requirement Status column, such as Open or Locked. */
-export function sheetRequirementStatus(raw: unknown, stored = ""): string {
+export function sheetRecord(raw: unknown): Record<string, string> {
   const source = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   const record: Record<string, string> = {};
   for (const [key, value] of Object.entries(source)) {
@@ -479,6 +478,12 @@ export function sheetRequirementStatus(raw: unknown, stored = ""): string {
     const text = String(value).replace(/\s+/g, " ").trim();
     if (text) record[key] = text;
   }
+  return record;
+}
+
+/** The words in the Requirement Status column, such as Open or Locked. */
+export function sheetRequirementStatus(raw: unknown, stored = ""): string {
+  const record = sheetRecord(raw);
   const sheet = columnValue(record, "Requirement Status");
   if (sheet) return sheet;
   const known: Record<string, string> = { OPEN: "Open", SOURCING: "In Progress", PROPOSED: "Proposed", ON_HOLD: "On Hold", FULFILLED: "Fulfilled", CANCELLED: "Cancelled" };

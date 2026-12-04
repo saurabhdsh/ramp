@@ -9,7 +9,7 @@ import { validate } from "../middleware/error.js";
 import { requirePermission } from "../middleware/auth.js";
 import { sheetRequirementStatus } from "../services/ask/columns.js";
 import { qReq } from "../services/quarters/context.js";
-import { liveMatch, rematch, invalidatePool } from "../services/matching/service.js";
+import { excludeSheetLocked, liveMatch, rematch, invalidatePool } from "../services/matching/service.js";
 import { getSkillIndex, newResolveContext, resolveTokens, invalidateSkillIndex } from "../services/skills/index.js";
 import { asksPhrase, requirementPhraseClause, skillPhrases } from "../services/skills/poolSearch.js";
 import { aiExplainMatches } from "../services/ai/assist.js";
@@ -49,7 +49,13 @@ requirementsRouter.get(
     const pageSize = Math.min(200, Math.max(10, Number(req.query.pageSize ?? 50)));
 
     const where: Prisma.RequirementWhereInput = qReq();
-    if (status === "ACTIVE") where.status = { in: ["OPEN", "SOURCING", "PROPOSED"] };
+    if (status === "ACTIVE") {
+      where.status = { in: ["OPEN", "SOURCING", "PROPOSED"] };
+      if (!requirementStatus) {
+        const existing = Array.isArray(where.AND) ? where.AND : where.AND ? [where.AND] : [];
+        where.AND = [...existing, excludeSheetLocked()];
+      }
+    }
     else if (status !== "ALL") where.status = status as Prisma.EnumRequirementStatusFilter["equals"];
     if (requirementStatus) where.raw = { path: ["Requirement Status"], equals: requirementStatus };
     if (priority) where.priority = priority as Prisma.EnumPriorityFilter["equals"];

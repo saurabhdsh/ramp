@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SkillIndex } from "../skills/normalizer.js";
-import { DEFAULT_CONFIG, matchProfile, matchRequirement, scoreExperience, scoreGrade, scoreLocation, scoreAvailability, type ProfileInput, type RequirementInput } from "./engine.js";
+import { DEFAULT_CONFIG, matchProfile, matchRequirement, scoreExperience, scoreGrade, scoreLocation, scoreAvailability, withoutPracticeSkill, type ProfileInput, type RequirementInput } from "./engine.js";
 
 const skills = [
   { id: "java", name: "Java", parentId: null, category: "Language", aliases: ["core java"] },
@@ -145,6 +145,19 @@ describe("component scorers", () => {
     expect(scoreLocation("Hyderabad", "India", "CHENNAI", "United States", "Offshore")?.score).toBe(0.55);
     expect(scoreLocation("Chennai", "India", "TCS - Chennai", "United States", "Offshore")?.score).toBe(1);
     expect(scoreLocation("Dallas", "USA", "CHENNAI", "United States", "Offshore")?.score).toBe(0.2);
+  });
+  it("does not treat the practice name as the skill a role asks for", () => {
+    const skills = [
+      { skillId: "digital", importance: "MANDATORY" as const },
+      { skillId: "adf", importance: "MANDATORY" as const },
+    ];
+    expect(withoutPracticeSkill(skills, ["digital"])).toEqual([
+      { skillId: "digital", importance: "DESIRED" },
+      { skillId: "adf", importance: "MANDATORY" },
+    ]);
+    expect(withoutPracticeSkill([{ skillId: "life", importance: "MANDATORY" }], ["life"])).toEqual([
+      { skillId: "life", importance: "MANDATORY" },
+    ]);
   });
   it("availability window", () => {
     const start = new Date("2027-01-10");

@@ -97,7 +97,7 @@ export function parseRequirementStatus(v: CellValue | undefined): RequirementSta
   if (!s) return "OPEN";
   if (/cancel|withdraw|dropped|lost/.test(s)) return "CANCELLED";
   if (/fulfil|fulfill|filled|closed|complete/.test(s)) return "FULFILLED";
-  if (/hold|pause|freeze/.test(s)) return "ON_HOLD";
+  if (/hold|pause|freeze|lock/.test(s)) return "ON_HOLD";
   if (/propos|shared|submitted|interview/.test(s)) return "PROPOSED";
   if (/sourc|progress|working/.test(s)) return "SOURCING";
   return "OPEN";

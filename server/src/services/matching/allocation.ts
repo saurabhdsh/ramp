@@ -48,7 +48,7 @@ export async function planAllocation(opts: { minTier?: MatchTier } = {}): Promis
     const open = r.pipeline.length ? 0 : 1;
     slots.set(r.id, open);
     if (!open) continue;
-    const outcomes = matchRequirement(toRequirementInput(r), pool, index, cfg, 100_000).filter(
+    const outcomes = matchRequirement(toRequirementInput(r, index), pool, index, cfg, 100_000).filter(
       (o) => allowed.includes(o.tier) && !engaged.has(o.profileId),
     );
     if (outcomes.length) hadCandidates.add(r.id);
