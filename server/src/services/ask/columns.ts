@@ -3,6 +3,7 @@
  * on any column that was on that sheet. Matching stays on the server.
  */
 import { headerKey } from "../ingest/columns.js";
+export { headerKey };
 
 export const OPEN_RGS_HEADERS = [
   "Bps Flag", "Ba Company Name", "Primary Competency Proficiency Details", "Currency", "Cust Evalutn Flag", "Du Name",
@@ -68,6 +69,9 @@ const ALIASES: { phrase: string; header: string; skill?: boolean }[] = [
   { phrase: "skills", header: SKILL, skill: true },
   { phrase: "competency", header: SKILL, skill: true },
   { phrase: "competencies", header: SKILL, skill: true },
+  { phrase: "request id", header: "Request Id" },
+  { phrase: "rgs id", header: "Request Id" },
+  { phrase: "rgs number", header: "Request Id" },
   { phrase: "customer name", header: "Customer Name" },
   { phrase: "account", header: "Customer Name" },
   { phrase: "accounts", header: "Customer Name" },
@@ -197,6 +201,10 @@ function resolveHeader(wanted: string, headers: string[], skill = false): { head
   return found ? { header: found, skill: false } : null;
 }
 
+export function questionColumns(question: string, headers: string[]): { header: string; skill: boolean }[] {
+  return matchColumns(question, headers).map(({ header, skill }) => ({ header, skill }));
+}
+
 function matchColumns(question: string, headers: string[]): Hit[] {
   const key = headerKey(question);
   const hits: Hit[] = [];
@@ -283,7 +291,7 @@ function leftoverPhrases(question: string, used: string[]): string[] {
   return [...new Set(phrases)];
 }
 
-function splitClubs(question: string): string[] {
+export function splitClubs(question: string): string[] {
   const parts = question
     .split(/\s*(?:,|\band\b|\bor\b)\s*|\s+&\s+/i)
     .map((part) => part.trim())
@@ -448,6 +456,11 @@ export function columnValue(record: Record<string, string>, header: string): str
   return key ? record[key] : "";
 }
 
+/** The RGS people ask about is the Request Id column. */
+export function requestIdFromRecord(record: Record<string, string>): string {
+  return columnValue(record, "Request Id").replace(/\.0$/, "").trim();
+}
+
 const PROFILE_BOILER = new Set([
   "is", "there", "a", "an", "any", "matching", "match", "matched", "profile", "profiles", "candidate", "candidates",
   "people", "person", "someone", "somebody", "anybody", "anyone", "for", "with", "who", "has", "have", "know", "knows",
@@ -512,9 +525,9 @@ export function heldLevel(skillName: string, proficiency: number): number {
 }
 
 /** Skills whose name contains the phrase, or a close spelling such as Dynatarce → Dynatrace. */
-export function matchSkillNames(phrase: string, names: string[]): { name: string; fuzzy: boolean }[] {
+export function matchSkillNames(phrase: string, names: string[], allowFuzzy = true): { name: string; fuzzy: boolean }[] {
   const direct = names.filter((name) => cellMatches(name, phrase) || headerKey(name) === headerKey(phrase));
-  if (direct.length) return direct.map((name) => ({ name, fuzzy: false }));
+  if (direct.length || !allowFuzzy) return direct.map((name) => ({ name, fuzzy: false }));
   const token = headerKey(phrase).split(" ")[0] ?? "";
   if (token.length < 6) return [];
   return names

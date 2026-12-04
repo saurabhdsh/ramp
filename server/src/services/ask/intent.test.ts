@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bestAccountName, extractAccountPhrase } from "./intent.js";
+import { bestAccountName, extractAccountPhrase, matchRgsTokens } from "./intent.js";
 
 describe("account phrase", () => {
   it("reads the customer after from", () => {
@@ -12,6 +12,16 @@ describe("account phrase", () => {
   it("ignores an overview that names no customer", () => {
     expect(extractAccountPhrase("Give me an overview of open requirements")).toBeNull();
     expect(extractAccountPhrase("account breakups of open positions")).toBeNull();
+  });
+
+  it("treats a typed RGS number as the Request Id", () => {
+    const rows = [
+      { rgsId: "REQ-100", requestId: "558812" },
+      { rgsId: "558812", requestId: "770021" },
+    ];
+    expect(matchRgsTokens(["558812"], rows)).toEqual(["REQ-100"]);
+    expect(matchRgsTokens(["770021"], rows)).toEqual(["558812"]);
+    expect(matchRgsTokens(["REQ-100"], rows)).toEqual(["REQ-100"]);
   });
 
   it("prefers the stored customer name that matches the phrase", () => {

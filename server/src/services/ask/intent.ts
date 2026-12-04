@@ -66,6 +66,27 @@ export function extractIdTokens(q: string): string[] {
   return [...out];
 }
 
+function idKey(value: string): string {
+  return value.toLowerCase().replace(/\.0$/, "").replace(/^rgs[-_]?/, "");
+}
+
+/** Stored requirement key for a number the user typed. A Request Id wins over the Requirement Id. */
+export function matchRgsTokens(tokens: string[], rows: { rgsId: string; requestId: string }[]): string[] {
+  const wanted = new Set(tokens.flatMap((token) => [token.toLowerCase(), idKey(token)]).filter(Boolean));
+  const same = (value: string) => Boolean(value) && (wanted.has(value.toLowerCase()) || wanted.has(idKey(value)));
+  const byRequest = rows.filter((row) => same(row.requestId));
+  const chosen = byRequest.length ? byRequest : rows.filter((row) => same(row.rgsId));
+  const pos = (row: { rgsId: string; requestId: string }) => {
+    const i = tokens.findIndex((token) => same(row.requestId) && (idKey(token) === idKey(row.requestId) || token.toLowerCase() === row.requestId.toLowerCase()) || idKey(token) === idKey(row.rgsId) || token.toLowerCase() === row.rgsId.toLowerCase());
+    return i < 0 ? 99 : i;
+  };
+  return [...new Set(chosen.map((row) => row.rgsId))].sort((a, b) => {
+    const ar = chosen.find((row) => row.rgsId === a);
+    const br = chosen.find((row) => row.rgsId === b);
+    return (ar ? pos(ar) : 99) - (br ? pos(br) : 99);
+  });
+}
+
 export function parseIntentRules(q: string, index: SkillIndex): Omit<Intent, "rgsIds" | "employeeIds"> {
   const s = q.toLowerCase();
   const idTokens = extractIdTokens(q);
