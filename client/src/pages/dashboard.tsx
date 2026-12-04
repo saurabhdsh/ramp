@@ -51,10 +51,10 @@ export function DashboardPage() {
       <section className="space-y-3">
         <h2 className="text-[13px] font-semibold">Open RGS</h2>
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <Link to="/requirements" className="block"><MetricCard label="Open RGS" value={m.activeRgs} hint="One count per row on the open RGS sheet" /></Link>
-          <Link to="/requirements?status=OPEN" className="block"><MetricCard label="Open" value={m.rgsOpen} hint="Requirement status: Open" /></Link>
-          <Link to="/requirements?status=SOURCING" className="block"><MetricCard label="In progress" value={m.rgsInProgress} hint="Requirement status: In Progress" /></Link>
-          <Link to="/requirements?status=PROPOSED" className="block"><MetricCard label="Proposed" value={m.rgsProposed} hint="Requirement status: Proposed" /></Link>
+          <Link to="/requirements" className="block"><MetricCard label="Open RGS" value={m.activeRgs} hint="Every active row: Open, In Progress, and Proposed" /></Link>
+          <Link to="/requirements?status=OPEN" className="block"><MetricCard label="Open" value={m.rgsOpen} hint={`Requirement status Open only. ${m.rgsInProgress} in progress and ${m.rgsProposed} proposed are counted in Open RGS, not here.`} /></Link>
+          <Link to="/requirements?status=SOURCING" className="block"><MetricCard label="In progress" value={m.rgsInProgress} hint="Requirement status: In Progress. Included in Open RGS." /></Link>
+          <Link to="/requirements?status=PROPOSED" className="block"><MetricCard label="Proposed" value={m.rgsProposed} hint="Requirement status: Proposed. Included in Open RGS." /></Link>
           <MetricCard label="Offshore" value={m.offshore} hint="Onsite / Offshore = Offshore" />
           <MetricCard label="Onsite" value={m.onsite} hint="Onsite / Offshore = Onsite" />
           <MetricCard label="Pool can cover" value={`${m.exactCoverage}%`} hint="Open RGS the available pool can fill exactly" tone={m.exactCoverage >= 70 ? "good" : "warn"} />

@@ -10,7 +10,7 @@ import { matchRequirement, type MatchOutcome, type RequirementInput } from "../m
 import { ACTIVE_RGS_STATUSES, liveMatch, loadPool, matchesForProfile } from "../matching/service.js";
 import { asksForRequestor, buildSheetCells, cellMatches, columnValue, greetingReply, headerKey, heldLevel, isBreakupQuestion, matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, requestIdFromRecord, rgsFactHeaders, skillAsk, wantsAvailableProfiles, type ColumnPlan } from "./columns.js";
 import { understandQuestion, type FreeAsk } from "./understand.js";
-import { bestAccountName, extractAccountPhrase, matchRgsTokens, parseIntentRules, type Intent } from "./intent.js";
+import { bareOpenRgsQuestion, bestAccountName, extractAccountPhrase, matchRgsTokens, parseIntentRules, type Intent } from "./intent.js";
 
 export type ProfileCard = {
   profileId: string;
@@ -709,6 +709,7 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
     intent = refined.intent;
     usedModel = refined.called;
   }
+  if (bareOpenRgsQuestion(question)) intent = { ...intent, kind: "OVERVIEW", rgsStatus: null, account: null, workMode: null };
   const blocks: AskResponse["blocks"] = [];
   let answer = "";
   let handled = false;

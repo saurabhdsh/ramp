@@ -60,6 +60,15 @@ export function bestAccountName(phrase: string, names: string[]): string | null 
   return ranked[0] ?? null;
 }
 
+/** "How many open RGS" means the whole active book, the same 733 as the overview, not only status Open. */
+export function bareOpenRgsQuestion(q: string): boolean {
+  const s = q.toLowerCase();
+  if (!/\b(how many|number of|count)\b/.test(s)) return false;
+  if (!/\b(rgs|requirements?)\b/.test(s)) return false;
+  if (/\b(offshore|onsite|remote|proposed|progress|from|for|account|customer|client|skill|status)\b/.test(s)) return false;
+  return true;
+}
+
 export function extractIdTokens(q: string): string[] {
   const out = new Set<string>();
   for (const m of q.matchAll(/\b([A-Z]{0,6}[-_]?\d{4,12}(?:[-_][A-Z0-9]+)?)\b/gi)) out.add(m[1]);
@@ -104,7 +113,7 @@ export function parseIntentRules(q: string, index: SkillIndex): Omit<Intent, "rg
 
   let kind: IntentKind = "OVERVIEW";
   const workMode = /\boffshore\b/.test(s) ? "offshore" : /\bonsite\b/.test(s) ? "onsite" : /\bremote\b/.test(s) ? "remote" : null;
-  const rgsStatus = /\bin progress\b/.test(s) ? "SOURCING" : /\bproposed\b/.test(s) ? "PROPOSED" : /\bopen rgs\b|\bstatus open\b/.test(s) ? "OPEN" : null;
+  const rgsStatus = /\bin progress\b/.test(s) ? "SOURCING" : /\bproposed\b/.test(s) ? "PROPOSED" : /\bstatus(?:\s+is)?\s+open\b|\bopen status\b/.test(s) ? "OPEN" : null;
   if (/no (fit|match|profile|candidate)|unfulfil|can'?t (be )?(fill|fulfil)|gaps?\b.*\brgs|rgs.*\b(gap|risk|at risk|without)|cannot be mapped|can't be mapped|no one can/.test(s)) kind = "GAP_RGS";
   else if (/how many|count|supply|headcount|availability of/.test(s) && skills.length && !idTokens.length) kind = "SKILL_SUPPLY";
   else if (idTokens.length && /\bhow many\b/.test(s) && /\bmapp/.test(s)) kind = "RGS_STATUS";

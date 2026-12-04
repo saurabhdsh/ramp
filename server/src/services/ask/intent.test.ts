@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bestAccountName, extractAccountPhrase, matchRgsTokens } from "./intent.js";
+import { bareOpenRgsQuestion, bestAccountName, extractAccountPhrase, matchRgsTokens } from "./intent.js";
 
 describe("account phrase", () => {
   it("reads the customer after from", () => {
@@ -12,6 +12,13 @@ describe("account phrase", () => {
   it("ignores an overview that names no customer", () => {
     expect(extractAccountPhrase("Give me an overview of open requirements")).toBeNull();
     expect(extractAccountPhrase("account breakups of open positions")).toBeNull();
+  });
+
+  it("counts how many open RGS as the whole active book", () => {
+    expect(bareOpenRgsQuestion("How many open RGS")).toBe(true);
+    expect(bareOpenRgsQuestion("how many open requirements")).toBe(true);
+    expect(bareOpenRgsQuestion("how many open requirements from Humana")).toBe(false);
+    expect(bareOpenRgsQuestion("how many rgs with status open")).toBe(false);
   });
 
   it("treats a typed RGS number as the Request Id", () => {
