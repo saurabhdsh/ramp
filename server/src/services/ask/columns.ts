@@ -461,6 +461,23 @@ export function requestIdFromRecord(record: Record<string, string>): string {
   return columnValue(record, "Request Id").replace(/\.0$/, "").trim();
 }
 
+/** "Hi" or "Hello" on their own. A greeting followed by a real question stays a question. */
+export function greetingReply(question: string, name: string): string | null {
+  const key = headerKey(question);
+  const match = /^(hi|hello|hey|hiya|good morning|good afternoon|good evening|good day)(?: there)?$/.exec(key);
+  if (!match) return null;
+  const first = name.trim().split(/\s+/)[0] ?? "";
+  const who = first ? `, ${first}` : "";
+  const lead =
+    match[1] === "hello" ? "Hello" :
+    match[1] === "good morning" ? "Good morning" :
+    match[1] === "good afternoon" ? "Good afternoon" :
+    match[1] === "good evening" ? "Good evening" :
+    match[1] === "good day" ? "Good day" :
+    "Hi";
+  return `${lead}${who}. What would you like to know about open RGS or the talent pool?`;
+}
+
 /** "Who is the requestor for RGS 5261187" asks for the sheet columns, not a match. */
 export function asksForRequestor(question: string): boolean {
   return /\b(requestors?|requesters?|requested by|raised by|who requested|who raised)\b/.test(headerKey(question));

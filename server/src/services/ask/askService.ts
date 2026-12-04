@@ -8,7 +8,7 @@ import { askUsesOpenAI, getMatchConfig } from "../settings/index.js";
 import { complete, extractJson, providerLabel } from "../ai/provider.js";
 import { matchRequirement, type MatchOutcome, type RequirementInput } from "../matching/engine.js";
 import { ACTIVE_RGS_STATUSES, liveMatch, loadPool, matchesForProfile } from "../matching/service.js";
-import { asksForRequestor, buildSheetCells, cellMatches, columnValue, headerKey, heldLevel, isBreakupQuestion, matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, requestIdFromRecord, rgsFactHeaders, skillAsk, wantsAvailableProfiles, type ColumnPlan } from "./columns.js";
+import { asksForRequestor, buildSheetCells, cellMatches, columnValue, greetingReply, headerKey, heldLevel, isBreakupQuestion, matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, requestIdFromRecord, rgsFactHeaders, skillAsk, wantsAvailableProfiles, type ColumnPlan } from "./columns.js";
 import { understandQuestion, type FreeAsk } from "./understand.js";
 import { bestAccountName, extractAccountPhrase, matchRgsTokens, parseIntentRules, type Intent } from "./intent.js";
 
@@ -668,6 +668,29 @@ async function answerFreeQuestion(question: string): Promise<{ answer: string; b
 
 export async function ask(question: string, userId?: string): Promise<AskResponse> {
   const t0 = Date.now();
+  const signedIn = userId ? await prisma.user.findUnique({ where: { id: userId }, select: { name: true } }) : null;
+  const greet = greetingReply(question, signedIn?.name ?? "");
+  if (greet) {
+    const intent: Intent = {
+      kind: "OVERVIEW",
+      idTokens: [],
+      rgsIds: [],
+      employeeIds: [],
+      skills: [],
+      location: null,
+      minExperience: null,
+      maxExperience: null,
+      grade: null,
+      statuses: [],
+      exactOnly: false,
+      limit: 8,
+      account: null,
+      workMode: null,
+      rgsStatus: null,
+      availableOnly: false,
+    };
+    return finish(question, intent, greet, [], t0, userId, "local");
+  }
   const index = await getSkillIndex();
   const rules = parseIntentRules(question, index);
   const ids = await resolveIds(rules.idTokens);
