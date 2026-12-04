@@ -8,7 +8,7 @@ import { askUsesOpenAI, getMatchConfig } from "../settings/index.js";
 import { complete, extractJson, providerLabel } from "../ai/provider.js";
 import { matchRequirement, type MatchOutcome, type RequirementInput } from "../matching/engine.js";
 import { ACTIVE_RGS_STATUSES, liveMatch, loadPool, matchesForProfile } from "../matching/service.js";
-import { asksForRequestor, buildSheetCells, cellMatches, columnValue, headerKey, heldLevel, isBreakupQuestion, matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, requestIdFromRecord, skillAsk, wantsAvailableProfiles, type ColumnPlan } from "./columns.js";
+import { asksForRequestor, buildSheetCells, cellMatches, columnValue, headerKey, heldLevel, isBreakupQuestion, matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, requestIdFromRecord, rgsFactHeaders, skillAsk, wantsAvailableProfiles, type ColumnPlan } from "./columns.js";
 import { understandQuestion, type FreeAsk } from "./understand.js";
 import { bestAccountName, extractAccountPhrase, matchRgsTokens, parseIntentRules, type Intent } from "./intent.js";
 
@@ -565,6 +565,39 @@ async function answerPeopleBreakup(): Promise<{ answer: string; blocks: AskRespo
   };
 }
 
+function factPhrase(header: string): string {
+  if (headerKey(header) === headerKey("Primary Competency Proficiency Details")) return "primary competency";
+  if (headerKey(header) === headerKey("Secondary Competency")) return "secondary competency";
+  return header;
+}
+
+function factValue(record: Record<string, string>, header: string): string {
+  const direct = columnValue(record, header);
+  if (direct) return direct;
+  if (headerKey(header) === headerKey("Primary Competency Proficiency Details")) return columnValue(record, "Primary Comptency Proficiency Details");
+  return "";
+}
+
+async function answerRgsFacts(ids: string[], headers: string[]): Promise<{ answer: string; blocks: AskResponse["blocks"] }> {
+  const blocks: AskResponse["blocks"] = [];
+  const parts: string[] = [];
+  for (const rgsId of ids.slice(0, 5)) {
+    const req = await prisma.requirement.findUnique({ where: { rgsId }, select: { rgsId: true, raw: true } });
+    if (!req) continue;
+    const shown = spokenRgs(req.raw, req.rgsId);
+    const record = sheetRecord(req.raw, null, null);
+    const items: { label: string; value: string }[] = [];
+    for (const header of headers) {
+      const value = factValue(record, header);
+      const phrase = factPhrase(header);
+      items.push({ label: header, value: value || "Not on the sheet" });
+      parts.push(value ? `The ${phrase} for RGS ${shown} is ${value}.` : `RGS ${shown} has no ${phrase} on the sheet.`);
+    }
+    blocks.push({ type: "stats", title: `RGS ${shown}`, items });
+  }
+  return { answer: parts.join(" ") || "I could not find that RGS.", blocks };
+}
+
 async function answerRequestors(ids: string[]): Promise<{ answer: string; blocks: AskResponse["blocks"] }> {
   const blocks: AskResponse["blocks"] = [];
   const parts: string[] = [];
@@ -658,6 +691,13 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
   let handled = false;
   if (intent.rgsIds.length && asksForRequestor(question)) {
     const spoken = await answerRequestors(intent.rgsIds);
+    answer = spoken.answer;
+    blocks.push(...spoken.blocks);
+    handled = true;
+  }
+  const factHeaders = !handled && intent.rgsIds.length ? rgsFactHeaders(question, [...OPEN_RGS_HEADERS]) : [];
+  if (factHeaders.length) {
+    const spoken = await answerRgsFacts(intent.rgsIds, factHeaders);
     answer = spoken.answer;
     blocks.push(...spoken.blocks);
     handled = true;

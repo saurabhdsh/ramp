@@ -466,6 +466,14 @@ export function asksForRequestor(question: string): boolean {
   return /\b(requestors?|requesters?|requested by|raised by|who requested|who raised)\b/.test(headerKey(question));
 }
 
+/** Columns named on one RGS, such as primary competency. Empty when the question wants people mapped to it. */
+export function rgsFactHeaders(question: string, headers: string[]): string[] {
+  const key = headerKey(question);
+  if (/\b(mapp|match|fits?|candidates?|profiles?|who can|fulfil)\b/.test(key)) return [];
+  if (/\b(status|details?|describe)\b/.test(key) && !/\b(primary|secondary|competenc|requestor|requester)\b/.test(key)) return [];
+  return questionColumns(question, headers).filter((column) => !column.skill).map((column) => column.header);
+}
+
 const PROFILE_BOILER = new Set([
   "is", "there", "a", "an", "any", "matching", "match", "matched", "profile", "profiles", "candidate", "candidates",
   "people", "person", "someone", "somebody", "anybody", "anyone", "for", "with", "who", "has", "have", "know", "knows",
