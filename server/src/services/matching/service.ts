@@ -1,4 +1,4 @@
-import { Prisma, type MatchTier } from "../../generated/prisma/client.js";
+import { Prisma, type AvailabilityStatus, type MatchTier } from "../../generated/prisma/client.js";
 import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../lib/logger.js";
 import { env } from "../../config/env.js";
@@ -87,13 +87,15 @@ function tally(outcomes: { tier: MatchTier }[]) {
   return counts;
 }
 
-export async function liveMatch(requirementId: string, overrides: Partial<MatchConfig> = {}, limit = env.MATCH_TOP_N) {
+export async function liveMatch(requirementId: string, overrides: Partial<MatchConfig> = {}, limit = env.MATCH_TOP_N, statuses?: AvailabilityStatus[]) {
   const req = await prisma.requirement.findUnique({ where: { id: requirementId }, include: { skills: true } });
   if (!req) return null;
   const base = await getMatchConfig();
   const cfg: MatchConfig = { ...base, ...overrides, weights: { ...base.weights, ...(overrides.weights ?? {}) } };
   const [pool, index] = await Promise.all([loadPool(false, req.quarterId), getSkillIndex()]);
-  const all = matchRequirement(toRequirementInput(req), pool, index, cfg, FULL_POOL);
+  const allowed = statuses?.length ? new Set(statuses) : null;
+  const eligible = allowed ? pool.filter((person) => allowed.has(person.status)) : pool;
+  const all = matchRequirement(toRequirementInput(req), eligible, index, cfg, FULL_POOL);
   const counts = tally(all);
   return {
     requirement: req,

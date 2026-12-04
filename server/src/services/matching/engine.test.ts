@@ -96,6 +96,25 @@ describe("matching", () => {
     expect(matchProfile(onlyJava, prof("low", [["java", 2]]), index, floor)).toBeNull();
     expect(matchProfile(onlyJava, prof("high", [["java", 4]]), index, floor)?.tier).toBe("EXACT");
   });
+  it("treats a higher band of the same skill as an exact hold", () => {
+    const veeva = new SkillIndex(
+      [
+        { id: "e1", name: "Veeva CRM E1", parentId: null, category: "CRM", aliases: [] },
+        { id: "e2", name: "Veeva CRM E2", parentId: null, category: "CRM", aliases: [] },
+        { id: "e3", name: "Veeva CRM E3", parentId: null, category: "CRM", aliases: [] },
+        { id: "base", name: "Veeva CRM", parentId: null, category: "CRM", aliases: [] },
+      ],
+      [],
+    );
+    const asked = req({
+      location: null, country: null, grade: null, minExperience: null, maxExperience: null,
+      skills: [{ skillId: "e2", importance: "MANDATORY", minProficiency: null }],
+    });
+    expect(matchProfile(asked, prof("higher", [["e3", 3]]), veeva, DEFAULT_CONFIG)?.tier).toBe("EXACT");
+    expect(matchProfile(asked, prof("plain", [["base", 4]]), veeva, DEFAULT_CONFIG)?.tier).toBe("EXACT");
+    expect(matchProfile(asked, prof("lower", [["e1", 5]]), veeva, DEFAULT_CONFIG)).toBeNull();
+    expect(matchProfile(asked, prof("same", [["e2", 2]]), veeva, DEFAULT_CONFIG)?.tier).toBe("EXACT");
+  });
   it("demotes a profile proposed elsewhere out of EXACT", () => {
     const p = prof("G", [["java", 4], ["boot", 4], ["kafka", 4], ["aws", 4]], { engagements: [{ requirementId: "r2", rgsId: "4519002", stage: "PROPOSED" }] });
     const m = matchProfile(req(), p, index, DEFAULT_CONFIG)!;

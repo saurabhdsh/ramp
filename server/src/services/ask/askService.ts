@@ -813,37 +813,43 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
       for (const rgsId of intent.rgsIds.slice(0, 5)) {
         const req = await prisma.requirement.findFirst({ where: qReq({ rgsId }), include: { skills: { include: { skill: true } } } });
         if (!req) continue;
-        const shownId = spokenRgs(req.raw, req.rgsId);
+        const requestId = spokenRgs(req.raw, req.rgsId);
+        const label = requestId !== req.rgsId ? `${requestId} (Requirement Id ${req.rgsId})` : requestId;
         const mandatory = req.skills.filter((s) => s.importance === "MANDATORY").map((s) => s.skill.name);
         const desired = req.skills.filter((s) => s.importance === "DESIRED").map((s) => s.skill.name);
         blocks.push({
           type: "requirement",
           requirement: {
-            id: req.id, rgsId: shownId, title: req.title, account: req.account, location: req.location,
+            id: req.id, rgsId: requestId, title: req.title, account: req.account, location: req.location,
             experience: fmtExp(req.minExperience, req.maxExperience), grade: req.grade, positions: req.positions,
             status: req.status, requirementStatus: sheetRequirementStatus(req.raw, req.status), priority: req.priority, mandatory, desired,
           },
         });
-        const mappable = req.poolExact + req.poolStrong + req.poolPartial;
+        const askedForAvailable = /\b(available|unallocated|bench)\b/i.test(question);
+        const who = askedForAvailable ? "available people" : "people";
+        const live = await liveMatch(req.id, {}, 50, askedForAvailable ? ["BENCH"] : undefined);
+        const exactCount = live?.counts.EXACT ?? req.poolExact;
+        const strongCount = live?.counts.STRONG ?? req.poolStrong;
+        const partialCount = live?.counts.PARTIAL ?? req.poolPartial;
+        const mappable = exactCount + strongCount + partialCount;
         if (intent.kind === "RGS_STATUS") {
-          parts.push(`**RGS ${shownId}** — ${req.title}${req.account ? ` for ${req.account}` : ""}. Requirement Status ${sheetRequirementStatus(req.raw, req.status)}${req.workMode ? `, ${req.workMode}` : ""}${req.location ? `, ${req.location}` : ""}. Needs ${mandatory.join(", ") || "no mandatory skills recorded"}; ${fmtExp(req.minExperience, req.maxExperience)}. From the whole talent pool, ${mappable} can be mapped: ${req.poolExact} exact, ${req.poolStrong} strong, ${req.poolPartial} partial. ${req.poolExact >= 1 ? "At least one exact fit." : "No exact fit."}`);
+          parts.push(`**RGS ${label}** — ${req.title}${req.account ? ` for ${req.account}` : ""}. Requirement Status ${sheetRequirementStatus(req.raw, req.status)}${req.workMode ? `, ${req.workMode}` : ""}${req.location ? `, ${req.location}` : ""}. Needs ${mandatory.join(", ") || "no mandatory skills recorded"}; ${fmtExp(req.minExperience, req.maxExperience)}. ${mappable} ${who} can be mapped: ${exactCount} exact, ${strongCount} strong, ${partialCount} partial. ${exactCount >= 1 ? "At least one exact fit." : "No exact fit."}`);
           continue;
         }
-        const live = await liveMatch(req.id, {}, 50);
         const outcomes = live?.outcomes ?? [];
-        const exactCount = live?.counts.EXACT ?? req.poolExact;
         const exact = outcomes.filter((o) => o.tier === "EXACT");
         const shown = (intent.exactOnly && exact.length ? exact : outcomes).slice(0, intent.limit);
         const profRows = await prisma.profile.findMany({ where: { id: { in: shown.map((o) => o.profileId) } } });
         const pmap = new Map(profRows.map((p) => [p.id, p]));
         const cards = shown.map((o) => toCard(o, pmap.get(o.profileId)!));
-        blocks.push({ type: "profiles", title: `Profiles for RGS ${shownId}`, rgsId: shownId, requirementId: req.id, items: cards });
-        let line = `**RGS ${shownId}** (${req.title}) — ${mappable} can be mapped (${exactCount} exact, ${live?.counts.STRONG ?? req.poolStrong} strong, ${live?.counts.PARTIAL ?? req.poolPartial} partial). `;
-        if (!exactCount) line += `No exact match in the pool. `;
+        blocks.push({ type: "profiles", title: `Profiles for RGS ${requestId}`, rgsId: requestId, requirementId: req.id, items: cards });
+        const skillLine = mandatory.length ? ` Skill ${mandatory.join(", ")}.` : "";
+        let line = `**RGS ${label}** (${req.title}) — ${mappable} ${who} can be mapped (${exactCount} exact, ${strongCount} strong, ${partialCount} partial).${skillLine} `;
+        if (!exactCount) line += `No exact match. `;
         if (cards.length) {
           line += `Top picks: ${cards.slice(0, 3).map((c) => `${c.name} (${c.employeeId}, ${c.score} · ${c.tier.toLowerCase()}${c.gaps.length ? `, gap: ${c.gaps.join("/")}` : ""})`).join("; ")}.`;
           if (exactCount) line += ` At least one exact fit.`;
-        } else line += "Nobody in the talent pool meets the mandatory skills.";
+        } else line += askedForAvailable ? "Nobody available holds the mandatory skill at the asked level." : "Nobody in the talent pool meets the mandatory skills.";
         parts.push(line);
       }
       answer = parts.join("\n\n");

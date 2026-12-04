@@ -121,6 +121,21 @@ function proficiencyFactor(p: number | undefined, min: number | null) {
   return prof >= 3 ? 1 : prof === 2 ? 0.85 : 0.7;
 }
 
+/** "Veeva CRM E2" is Veeva CRM at band 2. The band may live on the skill name or on the stored proficiency. */
+function skillBand(name: string): { base: string; level: number | null } {
+  const key = name.toLowerCase().replace(/[^a-z0-9+.]+/g, " ").replace(/\s+/g, " ").trim();
+  const band = /\be\s*([1-5])\b/.exec(key);
+  const base = key.replace(/\be\s*[1-5]\b/g, " ").replace(/\s+/g, " ").trim();
+  return { base, level: band ? Number(band[1]) : null };
+}
+
+function heldBand(name: string, proficiency: number | undefined): number {
+  const named = skillBand(name).level;
+  if (named) return named;
+  const stored = Math.round(proficiency ?? 3);
+  return stored >= 1 && stored <= 5 ? stored : 3;
+}
+
 export function scoreSkill(
   reqSkillId: string,
   minProficiency: number | null,
@@ -128,9 +143,9 @@ export function scoreSkill(
   index: SkillIndex,
   floor: number | null = null,
 ): { kind: SkillMatchKind; credit: number; via?: string; proficiency?: number; years?: number | null } {
-  const meetsFloor = (prof: number | undefined) => !floor || (prof ?? 0) >= floor;
+  const meetsFloor = (level: number | undefined) => !floor || (level ?? 0) >= floor;
   const direct = profileSkills.get(reqSkillId);
-  if (direct && meetsFloor(direct.proficiency)) {
+  if (direct && meetsFloor(heldBand(index.name(reqSkillId), direct.proficiency))) {
     return { kind: "exact", credit: proficiencyFactor(direct.proficiency, minProficiency), proficiency: direct.proficiency, years: direct.years };
   }
   let best: { kind: SkillMatchKind; credit: number; via?: string; proficiency?: number; years?: number | null } = { kind: "missing", credit: 0 };
@@ -140,6 +155,19 @@ export function scoreSkill(
       best = { kind, credit, via: index.name(viaId), proficiency: ps?.proficiency, years: ps?.years };
     }
   };
+  const asked = skillBand(index.name(reqSkillId));
+  const requiredLevel = minProficiency ?? asked.level;
+  if (asked.base) {
+    for (const [id, ps] of profileSkills) {
+      if (id === reqSkillId) continue;
+      const held = skillBand(index.name(id));
+      if (held.base !== asked.base) continue;
+      const level = heldBand(index.name(id), ps.proficiency);
+      if (requiredLevel != null && level < requiredLevel) continue;
+      if (!meetsFloor(level)) continue;
+      consider("exact", proficiencyFactor(level, requiredLevel), id);
+    }
+  }
   // profile has a specialisation of the required skill (needs AWS, has AWS Lambda)
   for (const d of index.descendants(reqSkillId)) {
     const ps = profileSkills.get(d);
