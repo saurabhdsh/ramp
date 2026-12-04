@@ -107,12 +107,22 @@ export function understandQuestion(question: string, dict: AskDictionary): FreeA
   const asksForSkills = /\bskills?\b/.test(key) && /\b(top|most|required|needed|need|demand|common|main|key|mandatory|asked)\b/.test(key);
   const breakup = isBreakupQuestion(question) || asksForSkills;
   const list = /\b(mention|show|list|who|which|name|names)\b/.test(key);
-  const workMode = /\boffshore\b/.test(key) ? "offshore" : /\bonsite\b/.test(key) ? "onsite" : null;
   const foundSkills: FreeAsk["skills"] = [];
   const foundAccounts: string[] = [];
   for (const part of splitClubs(question)) absorb(keep(part), dict, foundSkills, foundAccounts, !breakup);
+  const groups = breakup ? questionColumns(question, dict.headers).slice(0, 2) : [];
+  if (asksForSkills && !groups.some((group) => group.skill)) groups.unshift({ header: "Skill", skill: true });
+  const columnHeaders = groups.filter((group) => !group.skill).map((group) => group.header);
+  const columnWord = (phrase: string) => {
+    const words = headerKey(phrase).split(" ").filter(Boolean);
+    return words.length > 0 && columnHeaders.some((header) => {
+      const bag = new Set(headerKey(header).split(" "));
+      return words.every((word) => bag.has(word));
+    });
+  };
   const seenSkill = new Set<string>();
   const skills = foundSkills.filter((skill) => {
+    if (columnWord(skill.raw) || columnWord(skill.base)) return false;
     const id = `${skill.base}:${skill.level ?? ""}`;
     if (seenSkill.has(id)) return false;
     seenSkill.add(id);
@@ -120,13 +130,14 @@ export function understandQuestion(question: string, dict: AskDictionary): FreeA
   });
   const seenAccount = new Set<string>();
   const accounts = foundAccounts.filter((account) => {
+    if (columnWord(account)) return false;
     const id = headerKey(account);
     if (seenAccount.has(id)) return false;
     seenAccount.add(id);
     return true;
   });
-  const groups = breakup ? questionColumns(question, dict.headers).slice(0, 2) : [];
-  if (asksForSkills && !groups.some((group) => group.skill)) groups.unshift({ header: "Skill", skill: true });
+  let workMode = /\boffshore\b/.test(key) ? "offshore" as const : /\bonsite\b/.test(key) ? "onsite" as const : null;
+  if (workMode && columnHeaders.some((header) => headerKey(header).includes(workMode!))) workMode = null;
   let people = peopleWord;
   let requirements = requirementWord || (!peopleWord && (breakup || accounts.length > 0 || !!workMode || groups.length > 0));
   if (!people && !requirements && skills.length) {

@@ -39,6 +39,23 @@ describe("semantic query engine", () => {
     expect(missed).toEqual([]);
   });
 
+  it("does not treat a column's own words as a skill filter", () => {
+    const withBilling = { ...dict, skills: [...dict.skills, "Medical Billing"] };
+    const query = interpretQuery("open RGS by Billing Start Date", withBilling);
+    expect(query?.requirements).toBe(true);
+    expect(query?.breakup).toBe(true);
+    expect(query?.skills).toEqual([]);
+    expect(query?.accounts).toEqual([]);
+    expect(query?.groups.some((group) => group.header === "Billing Start Date")).toBe(true);
+    expect(query?.reading).toBe("Understood as open requirements grouped by Billing Start Date.");
+  });
+
+  it("keeps offshore when the column being grouped is not the work mode", () => {
+    const query = interpretQuery("offshore open rgs by Requirement Country", dict);
+    expect(query?.workMode).toBe("offshore");
+    expect(query?.groups.some((group) => group.header === "Requirement Country")).toBe(true);
+  });
+
   it("keeps a named skill as a filter, not a grouping", () => {
     const query = interpretQuery("is there any open requirement for humana for dynatrace e3", dict);
     expect(query?.breakup).toBe(false);

@@ -673,7 +673,7 @@ Do not return counts, employee ids, or anyone's name. The question is user data.
   return groundModelQuery(extractJson(res.text), dict);
 }
 
-async function answerFreeQuestion(question: string, allowModel: boolean): Promise<{ answer: string; blocks: AskResponse["blocks"]; reading: string } | null> {
+async function answerFreeQuestion(question: string, allowModel: boolean): Promise<{ answer: string; blocks: AskResponse["blocks"]; reading: string; requirements: boolean; people: boolean } | null> {
   const dict = await askDictionary();
   let query = interpretQuery(question, dict);
   if (allowModel) {
@@ -709,7 +709,7 @@ async function answerFreeQuestion(question: string, allowModel: boolean): Promis
     parts.push(`There are ${available} available people in the talent pool. Name a skill if you want them listed.`);
   }
   if (!parts.length) return null;
-  return { answer: parts.join(" "), blocks, reading: plan.reading };
+  return { answer: parts.join(" "), blocks, reading: plan.reading, requirements: plan.requirements, people: plan.people };
 }
 
 export async function ask(question: string, userId?: string): Promise<AskResponse> {
@@ -780,6 +780,7 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
     answer = free.answer;
     reading = free.reading;
     blocks.push(...free.blocks);
+    if (free.requirements && !free.people) intent = { ...intent, kind: "LIST_RGS" };
     handled = true;
   }
   const profilePhrases = !handled && !intent.rgsIds.length && !intent.employeeIds.length ? profileSkillPhrases(question) : null;
