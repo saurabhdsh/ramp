@@ -516,6 +516,18 @@ export function skillAsk(phrase: string): { base: string; level: number | null }
   return { base: base || key, level: band ? Number(band[1]) : null };
 }
 
+/** People who can fill this open-RGS skill. "Dynatrace E3" counts Dynatrace held at E3 or above. A person is counted once. */
+export function availableForSkill(skillName: string, holdings: { profileId: string; skillName: string; proficiency: number }[]): number {
+  const asked = skillAsk(skillName);
+  const people = new Set<string>();
+  for (const holding of holdings) {
+    if (!matchSkillNames(asked.base, [holding.skillName], false).length) continue;
+    if (asked.level != null && heldLevel(holding.skillName, holding.proficiency) < asked.level) continue;
+    people.add(holding.profileId);
+  }
+  return people.size;
+}
+
 /** E-level written on the skill name wins. Otherwise the stored proficiency is the band. */
 export function heldLevel(skillName: string, proficiency: number): number {
   const band = /\be\s*([1-5])\b/.exec(headerKey(skillName));

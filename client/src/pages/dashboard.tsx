@@ -97,6 +97,7 @@ export function DashboardPage() {
         </Card>
 
         <Card title="Skills on open RGS vs available talent">
+          <p className="mb-3 text-[12px] text-[var(--ink-muted)]">Open RGS counts each requirement once under a mandatory skill. Available talent is people who are available or releasing and hold that skill at the asked level or above.</p>
           <div className="h-[330px]">
             <ResponsiveContainer>
               <BarChart data={d.skillGap} layout="vertical" margin={{ left: 10, right: 10 }} barGap={2}>

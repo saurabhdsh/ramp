@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { heldLevel, matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, skillAsk, type SheetCell } from "./columns.js";
+import { availableForSkill, heldLevel, matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, skillAsk, type SheetCell } from "./columns.js";
 
 const cells: SheetCell[] = [
   { column: "Customer Name", value: "Humana", count: 14 },
@@ -71,6 +71,14 @@ describe("open RGS column questions", () => {
     expect(heldLevel("Dynatrace E1", 3)).toBe(1);
     expect(heldLevel("Dynatrace", 3)).toBe(3);
     expect(heldLevel("Dynatrace E4", 1)).toBe(4);
+    const people = [
+      { profileId: "a", skillName: "Dynatrace", proficiency: 3 },
+      { profileId: "b", skillName: "Dynatrace E1", proficiency: 5 },
+      { profileId: "c", skillName: "Dynatrace E4", proficiency: 1 },
+      { profileId: "a", skillName: "Dynatrace E3", proficiency: 3 },
+    ];
+    expect(availableForSkill("Dynatrace E3", people)).toBe(2);
+    expect(availableForSkill("Python", [{ profileId: "d", skillName: "Python", proficiency: 3 }])).toBe(1);
   });
 
   it("counts a customer and a skill together", () => {

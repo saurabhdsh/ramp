@@ -2,6 +2,7 @@ import { Router } from "express";
 import { h } from "../lib/http.js";
 import { prisma } from "../lib/prisma.js";
 import { requirePermission } from "../middleware/auth.js";
+import { availableForSkill } from "../services/ask/columns.js";
 import { ACTIVE_RGS_STATUSES } from "../services/matching/service.js";
 
 export const dashboardRouter = Router();
@@ -40,16 +41,14 @@ dashboardRouter.get(
     const demand = new Map<string, number>();
     reqs.forEach((r) => r.skills.forEach((s) => demand.set(s.skill.name, (demand.get(s.skill.name) ?? 0) + 1)));
     const topSkills = [...demand.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([n]) => n);
-    const supplyRows = topSkills.length
-      ? await prisma.profileSkill.groupBy({
-          by: ["skillId"],
-          where: { skill: { name: { in: topSkills } }, profile: { isActive: true, status: { in: ["BENCH", "RELEASING"] } } },
-          _count: true,
+    const holdings = topSkills.length
+      ? await prisma.profileSkill.findMany({
+          where: { profile: { isActive: true, status: { in: ["BENCH", "RELEASING"] } } },
+          select: { profileId: true, proficiency: true, skill: { select: { name: true } } },
         })
       : [];
-    const skillNames = await prisma.skill.findMany({ where: { name: { in: topSkills } }, select: { id: true, name: true } });
-    const supply = new Map(supplyRows.map((r) => [skillNames.find((s) => s.id === r.skillId)?.name, r._count]));
-    const skillGap = topSkills.map((n) => ({ skill: n, demand: demand.get(n) ?? 0, supply: supply.get(n) ?? 0 }));
+    const people = holdings.map((row) => ({ profileId: row.profileId, skillName: row.skill.name, proficiency: row.proficiency }));
+    const skillGap = topSkills.map((name) => ({ skill: name, demand: demand.get(name) ?? 0, supply: availableForSkill(name, people) }));
 
     const statusCount = Object.fromEntries(poolByStatus.map((p) => [p.status, p._count]));
     const sheet = { open: 0, inProgress: 0, proposed: 0, offshore: 0, onsite: 0 };
