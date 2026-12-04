@@ -13,7 +13,7 @@ type Block =
   | { type: "requirements"; title: string; items: { id: string; rgsId: string; title: string; score?: number; tier?: string; detail?: string; priority?: string }[] }
   | { type: "stats"; title: string; items: { label: string; value: number | string }[] };
 
-type AskResponse = { answer: string; blocks: Block[]; provider: string; latencyMs: number; intent: { kind: string } };
+type AskResponse = { answer: string; reading?: string; blocks: Block[]; provider: string; latencyMs: number; intent: { kind: string } };
 type AskMode = { enabled: boolean; active: boolean; keyReady: boolean; provider: string };
 type Turn = { q: string; r?: AskResponse; error?: string };
 
@@ -210,7 +210,7 @@ export function AskPage() {
                 checked={Boolean(mode.data?.enabled)}
                 label="Use Azure OpenAI"
                 onChange={(v) => {
-                  if (v && !confirm("Azure OpenAI will receive each question and the answer already calculated here. The SOP and the full sheets are not sent. A reply that adds a number or an ID is discarded.")) return;
+                  if (v && !confirm("Azure OpenAI will receive each question, the column titles used to read it, and the answer already calculated here. Sheet rows, the talent pool, and the SOP are not sent. A reply that adds a number or an ID is discarded.")) return;
                   setMode.mutate(v);
                 }}
               />
@@ -219,7 +219,7 @@ export function AskPage() {
             )}
             <p className="mt-1.5 text-[12px] leading-relaxed text-[var(--ink-muted)]">
               {mode.data?.active
-                ? "On for Ask. Each question and the short answer already calculated here go to your Azure OpenAI. The SOP, the workbooks, and anyone not already in that answer stay on this server."
+                ? "On for Ask. Each question, the column titles used to read it, and the short answer already calculated here go to your Azure OpenAI. Sheet rows, the talent pool, and the SOP stay on this server."
                 : mode.data && !mode.data.keyReady
                   ? "The Azure OpenAI key is not set, so Ask cannot call it. Answers stay on this server."
                   : "Off. Nothing from Ask is sent to Azure OpenAI."}
@@ -246,6 +246,7 @@ export function AskPage() {
               {t.error && <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-[13px] text-red-700">{t.error}</div>}
               {t.r && (
                 <div className="space-y-3">
+                  {t.r.reading && <div className="text-[12px] text-[var(--ink-muted)]">{t.r.reading}</div>}
                   <div className="prose-answer text-[14px] leading-relaxed text-[var(--ink)]">{md(t.r.answer)}</div>
                   {t.r.blocks.map((b, j) => (
                     <BlockView key={j} b={b} />
