@@ -6,9 +6,9 @@ import { aiEnabled } from "../../config/env.js";
 import { getSkillIndex } from "../skills/index.js";
 import { askUsesOpenAI, getMatchConfig } from "../settings/index.js";
 import { complete, extractJson, providerLabel } from "../ai/provider.js";
-import { matchRequirement, type MatchOutcome, type RequirementInput } from "../matching/engine.js";
-import { ACTIVE_RGS_STATUSES, liveMatch, loadPool, matchesForProfile } from "../matching/service.js";
-import { asksForRequestor, buildSheetCells, cellMatches, columnValue, greetingReply, headerKey, heldLevel, isBreakupQuestion, matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, requestIdFromRecord, rgsFactHeaders, sheetRequirementStatus, skillAsk, wantsAvailableProfiles, type ColumnPlan } from "./columns.js";
+import { matchProfile, matchRequirement, type MatchOutcome, type RequirementInput } from "../matching/engine.js";
+import { ACTIVE_RGS_STATUSES, liveMatch, loadPool, matchesForProfile, toRequirementInput } from "../matching/service.js";
+import { asksForRequestor, asksToMap, buildSheetCells, cellMatches, columnValue, employeeIdTokens, greetingReply, headerKey, heldLevel, isBreakupQuestion, matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, requestIdFromRecord, rgsFactHeaders, sheetRequirementStatus, skillAsk, wantsAvailableProfiles, type ColumnPlan } from "./columns.js";
 import { groundModelQuery, interpretQuery, mergeQuery, type SemanticQuery } from "./semantic.js";
 import { type AskDictionary, type FreeAsk } from "./understand.js";
 import { bareOpenRgsQuestion, bestAccountName, extractAccountPhrase, matchRgsTokens, parseIntentRules, type Intent } from "./intent.js";
@@ -712,6 +712,69 @@ async function answerFreeQuestion(question: string, allowModel: boolean): Promis
   return { answer: parts.join(" "), blocks, reading: plan.reading, requirements: plan.requirements, people: plan.people };
 }
 
+function availabilityWord(status: string): string {
+  if (status === "BENCH") return "available";
+  if (status === "RELEASING") return "releasing";
+  if (status === "ALLOCATED") return "allocated";
+  return status.toLowerCase();
+}
+
+/** One named employee against one named requirement. */
+async function answerCanMap(employeeIds: string[], rgsIds: string[]): Promise<{ answer: string; blocks: AskResponse["blocks"] }> {
+  const [pool, index, cfg] = await Promise.all([loadPool(), getSkillIndex(), getMatchConfig()]);
+  const parts: string[] = [];
+  const blocks: AskResponse["blocks"] = [];
+  for (const emp of employeeIds.slice(0, 3)) {
+    const person = pool.find((p) => p.employeeId.toLowerCase() === emp.toLowerCase());
+    for (const rgsId of rgsIds.slice(0, 3)) {
+      const req = await prisma.requirement.findFirst({ where: qReq({ rgsId }), include: { skills: { include: { skill: true } } } });
+      if (!req) continue;
+      const requestId = spokenRgs(req.raw, req.rgsId);
+      const label = requestId !== req.rgsId ? `${requestId} (Requirement Id ${req.rgsId})` : requestId;
+      const mandatory = req.skills.filter((s) => s.importance === "MANDATORY").map((s) => s.skill.name);
+      if (!person) {
+        parts.push(`${emp} is not in the talent pool, so they cannot be mapped to RGS ${label}.`);
+        blocks.push({ type: "stats", title: `RGS ${requestId}`, items: [{ label: "Employee", value: emp }, { label: "In the talent pool", value: "No" }] });
+        continue;
+      }
+      const outcome = matchProfile(toRequirementInput(req), person, index, cfg);
+      const held = [...person.skills.entries()].map(([id, ps]) => ({ name: index.name(id), level: heldLevel(index.name(id), ps.proficiency) }));
+      const notes: string[] = [];
+      for (const skill of mandatory) {
+        const asked = skillAsk(skill);
+        const best = held.filter((row) => skillAsk(row.name).base === asked.base).sort((a, b) => b.level - a.level)[0];
+        if (!best) notes.push(`does not hold ${skill}`);
+        else if (asked.level != null && best.level < asked.level) notes.push(`holds ${best.name}, which is below ${skill}`);
+        else notes.push(`holds ${best.name}`);
+      }
+      const avail = availabilityWord(person.status);
+      const skillNote = notes.length ? ` ${person.name} ${notes.join("; ")}.` : "";
+      const meets = outcome && (outcome.tier === "EXACT" || outcome.tier === "STRONG");
+      const ready = person.status === "BENCH" || person.status === "RELEASING";
+      if (meets && ready) {
+        parts.push(`Yes. ${person.name} (${person.employeeId}) can be mapped to RGS ${label}. Score ${outcome.score}, ${outcome.tier.toLowerCase()}.${skillNote} They are ${avail}.`);
+      } else if (meets) {
+        parts.push(`No. ${person.name} (${person.employeeId}) meets the skill for RGS ${label}, and they are ${avail}. Score ${outcome.score}, ${outcome.tier.toLowerCase()}.${skillNote}`);
+      } else if (outcome) {
+        parts.push(`No. ${person.name} (${person.employeeId}) is a ${outcome.tier.toLowerCase()} fit for RGS ${label}. Score ${outcome.score}.${skillNote}${outcome.gaps.length ? ` Missing ${outcome.gaps.join(", ")}.` : ""} They are ${avail}.`);
+      } else {
+        parts.push(`No. ${person.name} (${person.employeeId}) cannot be mapped to RGS ${label}.${skillNote} They are ${avail}.`);
+      }
+      blocks.push({
+        type: "stats",
+        title: `${person.name} for RGS ${requestId}`,
+        items: [
+          { label: "Employee", value: person.employeeId },
+          { label: "Score", value: outcome ? String(outcome.score) : "—" },
+          { label: "Tier", value: outcome ? outcome.tier : "No" },
+          { label: "Availability", value: avail },
+        ],
+      });
+    }
+  }
+  return { answer: parts.join(" ") || "I could not compare that employee with that requirement.", blocks };
+}
+
 export async function ask(question: string, userId?: string): Promise<AskResponse> {
   const t0 = Date.now();
   const signedIn = userId ? await prisma.user.findUnique({ where: { id: userId }, select: { name: true } }) : null;
@@ -764,6 +827,13 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
   let handled = false;
   if (intent.rgsIds.length && asksForRequestor(question)) {
     const spoken = await answerRequestors(intent.rgsIds);
+    answer = spoken.answer;
+    blocks.push(...spoken.blocks);
+    handled = true;
+  }
+  const namedEmployees = employeeIdTokens(question, intent.idTokens);
+  if (!handled && asksToMap(question) && namedEmployees.length && intent.rgsIds.length) {
+    const spoken = await answerCanMap(namedEmployees, intent.rgsIds);
     answer = spoken.answer;
     blocks.push(...spoken.blocks);
     handled = true;

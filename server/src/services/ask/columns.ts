@@ -512,10 +512,24 @@ export function asksForRequestor(question: string): boolean {
   return /\b(requestors?|requesters?|requested by|raised by|who requested|who raised)\b/.test(headerKey(question));
 }
 
+/** "Can 2736156 be mapped" is a match, including mapped and mapping. */
+export function asksToMap(question: string): boolean {
+  return /\b(map(?:p(?:ed|ing)?)?|match(?:ed|ing)?|fits?|fulfil|candidates?|profiles?|who can)\b/.test(headerKey(question));
+}
+
+/** The employee number named next to emp or employee, whether or not it is in the pool. */
+export function employeeIdTokens(question: string, tokens: string[]): string[] {
+  return tokens.filter((token) => {
+    const esc = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`\\b(?:emp(?:loyee)?|associate)\\s*(?:id|no|number)?\\s*[:#-]?\\s*${esc}\\b`, "i").test(question)
+      || new RegExp(`\\b${esc}\\s*(?:emp(?:loyee)?|associate)\\b`, "i").test(question);
+  });
+}
+
 /** Columns named on one RGS, such as primary competency. Empty when the question wants people mapped to it. */
 export function rgsFactHeaders(question: string, headers: string[]): string[] {
   const key = headerKey(question);
-  if (/\b(mapp|match|fits?|candidates?|profiles?|who can|fulfil)\b/.test(key)) return [];
+  if (asksToMap(question)) return [];
   if (/\brequirement status\b/.test(key)) return questionColumns(question, headers).filter((column) => !column.skill).map((column) => column.header);
   if (/\b(status|details?|describe)\b/.test(key) && !/\b(primary|secondary|competenc|requestor|requester)\b/.test(key)) return [];
   return questionColumns(question, headers).filter((column) => !column.skill).map((column) => column.header);

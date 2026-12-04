@@ -86,6 +86,7 @@ describe("open RGS column questions", () => {
     expect(rgsFactHeaders("Please mention the opportunity name associated with 5261187", OPEN_RGS_HEADERS)).toEqual(["Opportunity Name"]);
     expect(headersOf(planColumnQuery("opportunity id wise open rgs", OPEN_RGS_HEADERS, cells))).toEqual(["breakup:Opportunity Id"]);
     expect(rgsFactHeaders("who can be mapped to RGS 5261187", OPEN_RGS_HEADERS)).toEqual([]);
+    expect(rgsFactHeaders("Is EMP ID 2736156 can be mapped to Requirement Id 10902577", OPEN_RGS_HEADERS)).toEqual([]);
     expect(rgsFactHeaders("What is the requirement status for RGS 5261187", OPEN_RGS_HEADERS)).toEqual(["Requirement Status"]);
     expect(rgsFactHeaders("status of RGS 5261187", OPEN_RGS_HEADERS)).toEqual([]);
     expect(sheetRequirementStatus({ "Requirement Status": "Locked" }, "OPEN")).toBe("Locked");
