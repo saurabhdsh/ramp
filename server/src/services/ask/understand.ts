@@ -105,7 +105,8 @@ export function understandQuestion(question: string, dict: AskDictionary): FreeA
   const peopleWord = /\b(profile|profiles|people|person|candidate|candidates|resource|resources|associate|associates|someone|anybody|anyone)\b/.test(key);
   const requirementWord = /\b(rgs|requirement|requirements|demand|demands|opening|openings)\b/.test(key);
   const asksForSkills = /\bskills?\b/.test(key) && /\b(top|most|required|needed|need|demand|common|main|key|mandatory|asked)\b/.test(key);
-  const breakup = isBreakupQuestion(question) || asksForSkills;
+  const namedColumns = questionColumns(question, dict.headers).filter((column) => !column.skill);
+  let breakup = isBreakupQuestion(question) || asksForSkills || namedColumns.length > 0;
   const list = /\b(mention|show|list|who|which|name|names)\b/.test(key);
   const foundSkills: FreeAsk["skills"] = [];
   const foundAccounts: string[] = [];

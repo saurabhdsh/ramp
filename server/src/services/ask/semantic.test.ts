@@ -56,6 +56,17 @@ describe("semantic query engine", () => {
     expect(query?.groups.some((group) => group.header === "Requirement Country")).toBe(true);
   });
 
+  it("reads end dates for a customer as that column on their open requirements", () => {
+    const query = interpretQuery("End Dates of Open RGS for Humana", dict);
+    expect(query?.requirements).toBe(true);
+    expect(query?.people).toBe(false);
+    expect(query?.breakup).toBe(true);
+    expect(query?.accounts).toEqual(["Humana Inc"]);
+    expect(query?.skills).toEqual([]);
+    expect(query?.groups.map((group) => group.header)).toEqual(["Requirement End Date"]);
+    expect(query?.reading).toBe("Understood as open requirements grouped by Requirement End Date for Humana Inc.");
+  });
+
   it("keeps a named skill as a filter, not a grouping", () => {
     const query = interpretQuery("is there any open requirement for humana for dynatrace e3", dict);
     expect(query?.breakup).toBe(false);

@@ -120,6 +120,16 @@ const ALIASES: { phrase: string; header: string; skill?: boolean }[] = [
   { phrase: "quarter", header: "QTR" },
   { phrase: "qtr", header: "QTR" },
   { phrase: "month", header: "Month" },
+  { phrase: "requirement end date", header: "Requirement End Date" },
+  { phrase: "end dates", header: "Requirement End Date" },
+  { phrase: "end date", header: "Requirement End Date" },
+  { phrase: "requirement start date", header: "Requirement Start Date" },
+  { phrase: "start dates", header: "Requirement Start Date" },
+  { phrase: "start date", header: "Requirement Start Date" },
+  { phrase: "billing start dates", header: "Billing Start Date" },
+  { phrase: "billing start date", header: "Billing Start Date" },
+  { phrase: "opportunity start date", header: "Opportunity Start Date" },
+  { phrase: "creation date", header: "Requirement creation date" },
 ];
 
 const GENERIC = new Set([
