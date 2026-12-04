@@ -461,6 +461,11 @@ export function requestIdFromRecord(record: Record<string, string>): string {
   return columnValue(record, "Request Id").replace(/\.0$/, "").trim();
 }
 
+/** "Who is the requestor for RGS 5261187" asks for the sheet columns, not a match. */
+export function asksForRequestor(question: string): boolean {
+  return /\b(requestors?|requesters?|requested by|raised by|who requested|who raised)\b/.test(headerKey(question));
+}
+
 const PROFILE_BOILER = new Set([
   "is", "there", "a", "an", "any", "matching", "match", "matched", "profile", "profiles", "candidate", "candidates",
   "people", "person", "someone", "somebody", "anybody", "anyone", "for", "with", "who", "has", "have", "know", "knows",

@@ -8,7 +8,7 @@ import { askUsesOpenAI, getMatchConfig } from "../settings/index.js";
 import { complete, extractJson, providerLabel } from "../ai/provider.js";
 import { matchRequirement, type MatchOutcome, type RequirementInput } from "../matching/engine.js";
 import { ACTIVE_RGS_STATUSES, liveMatch, loadPool, matchesForProfile } from "../matching/service.js";
-import { buildSheetCells, cellMatches, columnValue, headerKey, heldLevel, isBreakupQuestion, matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, requestIdFromRecord, skillAsk, wantsAvailableProfiles, type ColumnPlan } from "./columns.js";
+import { asksForRequestor, buildSheetCells, cellMatches, columnValue, headerKey, heldLevel, isBreakupQuestion, matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, requestIdFromRecord, skillAsk, wantsAvailableProfiles, type ColumnPlan } from "./columns.js";
 import { understandQuestion, type FreeAsk } from "./understand.js";
 import { bestAccountName, extractAccountPhrase, matchRgsTokens, parseIntentRules, type Intent } from "./intent.js";
 
@@ -565,6 +565,32 @@ async function answerPeopleBreakup(): Promise<{ answer: string; blocks: AskRespo
   };
 }
 
+async function answerRequestors(ids: string[]): Promise<{ answer: string; blocks: AskResponse["blocks"] }> {
+  const blocks: AskResponse["blocks"] = [];
+  const parts: string[] = [];
+  for (const rgsId of ids.slice(0, 5)) {
+    const req = await prisma.requirement.findUnique({ where: { rgsId }, select: { rgsId: true, title: true, raw: true } });
+    if (!req) continue;
+    const shown = spokenRgs(req.raw, req.rgsId);
+    const record = sheetRecord(req.raw, null, null);
+    const name = columnValue(record, "Requestor Employee Name");
+    const employeeId = columnValue(record, "Requestor Employee ID").replace(/\.0$/, "");
+    blocks.push({
+      type: "stats",
+      title: `Requestor for RGS ${shown}`,
+      items: [
+        { label: "Requestor Employee Name", value: name || "Not on the sheet" },
+        { label: "Requestor Employee ID", value: employeeId || "Not on the sheet" },
+      ],
+    });
+    if (name && employeeId) parts.push(`The requestor for RGS ${shown} is ${name} (${employeeId}).`);
+    else if (name) parts.push(`The requestor for RGS ${shown} is ${name}. The sheet has no requestor employee ID.`);
+    else if (employeeId) parts.push(`The requestor employee ID for RGS ${shown} is ${employeeId}. The sheet has no requestor employee name.`);
+    else parts.push(`RGS ${shown} has no requestor employee name or ID on the sheet.`);
+  }
+  return { answer: parts.join(" ") || "I could not find that RGS.", blocks };
+}
+
 async function answerFreeQuestion(question: string): Promise<{ answer: string; blocks: AskResponse["blocks"] } | null> {
   const [skillRows, accountRows] = await Promise.all([
     prisma.skill.findMany({ select: { name: true } }),
@@ -630,7 +656,13 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
   const blocks: AskResponse["blocks"] = [];
   let answer = "";
   let handled = false;
-  const free = !intent.rgsIds.length && !intent.employeeIds.length ? await answerFreeQuestion(question) : null;
+  if (intent.rgsIds.length && asksForRequestor(question)) {
+    const spoken = await answerRequestors(intent.rgsIds);
+    answer = spoken.answer;
+    blocks.push(...spoken.blocks);
+    handled = true;
+  }
+  const free = !handled && !intent.rgsIds.length && !intent.employeeIds.length ? await answerFreeQuestion(question) : null;
   if (free) {
     answer = free.answer;
     blocks.push(...free.blocks);

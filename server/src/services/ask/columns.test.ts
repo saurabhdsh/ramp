@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { availableForSkill, heldLevel, matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, skillAsk, type SheetCell } from "./columns.js";
+import { asksForRequestor, availableForSkill, heldLevel, matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, skillAsk, type SheetCell } from "./columns.js";
 
 const cells: SheetCell[] = [
   { column: "Customer Name", value: "Humana", count: 14 },
@@ -79,6 +79,8 @@ describe("open RGS column questions", () => {
     ];
     expect(availableForSkill("Dynatrace E3", people)).toBe(2);
     expect(availableForSkill("Python", [{ profileId: "d", skillName: "Python", proficiency: 3 }])).toBe(1);
+    expect(asksForRequestor("Who is the requestor for RGS 5261187")).toBe(true);
+    expect(asksForRequestor("who can be mapped to RGS 5261187")).toBe(false);
   });
 
   it("counts a customer and a skill together", () => {
