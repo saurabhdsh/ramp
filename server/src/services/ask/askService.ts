@@ -568,14 +568,15 @@ async function answerPeopleBreakup(): Promise<{ answer: string; blocks: AskRespo
 function factPhrase(header: string): string {
   if (headerKey(header) === headerKey("Primary Competency Proficiency Details")) return "primary competency";
   if (headerKey(header) === headerKey("Secondary Competency")) return "secondary competency";
+  if (headerKey(header) === headerKey("Opportunity Id")) return "opportunity ID";
+  if (headerKey(header) === headerKey("Opportunity Name")) return "opportunity name";
   return header;
 }
 
 function factValue(record: Record<string, string>, header: string): string {
   const direct = columnValue(record, header);
-  if (direct) return direct;
-  if (headerKey(header) === headerKey("Primary Competency Proficiency Details")) return columnValue(record, "Primary Comptency Proficiency Details");
-  return "";
+  const value = direct || (headerKey(header) === headerKey("Primary Competency Proficiency Details") ? columnValue(record, "Primary Comptency Proficiency Details") : "");
+  return / id$/.test(headerKey(header)) ? value.replace(/\.0$/, "") : value;
 }
 
 async function answerRgsFacts(ids: string[], headers: string[]): Promise<{ answer: string; blocks: AskResponse["blocks"] }> {

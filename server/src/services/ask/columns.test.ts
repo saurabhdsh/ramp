@@ -82,6 +82,9 @@ describe("open RGS column questions", () => {
     expect(asksForRequestor("Who is the requestor for RGS 5261187")).toBe(true);
     expect(asksForRequestor("who can be mapped to RGS 5261187")).toBe(false);
     expect(rgsFactHeaders("Please mention Primary Competency associated with 5261187", OPEN_RGS_HEADERS)).toEqual(["Primary Competency Proficiency Details"]);
+    expect(rgsFactHeaders("What is the opportunity id for RGS 5261187", OPEN_RGS_HEADERS)).toEqual(["Opportunity Id"]);
+    expect(rgsFactHeaders("Please mention the opportunity name associated with 5261187", OPEN_RGS_HEADERS)).toEqual(["Opportunity Name"]);
+    expect(headersOf(planColumnQuery("opportunity id wise open rgs", OPEN_RGS_HEADERS, cells))).toEqual(["breakup:Opportunity Id"]);
     expect(rgsFactHeaders("who can be mapped to RGS 5261187", OPEN_RGS_HEADERS)).toEqual([]);
     expect(greetingReply("Hello", "Saurabh Dubey")).toBe("Hello, Saurabh. What would you like to know about open RGS or the talent pool?");
     expect(greetingReply("Hi!", "Saurabh Dubey")).toBe("Hi, Saurabh. What would you like to know about open RGS or the talent pool?");
