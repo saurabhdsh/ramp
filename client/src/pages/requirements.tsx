@@ -14,7 +14,7 @@ import {
 
 type RgsRow = {
   id: string; rgsId: string; title: string; account: string | null; location: string | null; experience: string; grade: string | null;
-  positions: number; filled: number; startDate: string | null; priority: string; status: string; requirementStatus?: string; mandatory: string[]; desired: string[];
+  positions: number; filled: number; startDate: string | null; priority: string; status: string; requirementStatus?: string; mandatory: { name: string; matched?: boolean }[]; desired: { name: string; matched?: boolean }[];
   exact: number; strong: number; partial: number; bestScore: number | null; pipeline: number;
 };
 
@@ -57,9 +57,9 @@ export function RequirementsPage() {
             e.preventDefault();
             set("q", q);
           }}
-          className="w-80"
+          className="w-[28rem]"
         >
-          <input className={inputClass} placeholder="Search RGS ID, role, account, skill…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className={inputClass} placeholder="RGS ID, account, or skills (Python, Dynatrace)" value={q} onChange={(e) => setQ(e.target.value)} />
         </form>
         <select
           className={selectClass + " w-64"}
@@ -139,11 +139,11 @@ export function RequirementsPage() {
                   <td className={td}>
                     <div className="font-medium">{r.title}</div>
                     <div className="mt-1 flex max-w-[420px] flex-wrap gap-1">
-                      {r.mandatory.slice(0, 5).map((s) => (
-                        <SkillChip key={s} name={s} kind="mandatory" />
+                      {r.mandatory.map((s) => (
+                        <SkillChip key={s.name} name={s.name} kind={s.matched ? "matched" : "mandatory"} title={s.matched ? "Matched" : undefined} />
                       ))}
-                      {r.desired.slice(0, 3).map((s) => (
-                        <SkillChip key={s} name={s} kind="desired" />
+                      {r.desired.map((s) => (
+                        <SkillChip key={s.name} name={s.name} kind={s.matched ? "matched" : "desired"} title={s.matched ? "Matched" : undefined} />
                       ))}
                     </div>
                   </td>

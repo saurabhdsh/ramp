@@ -11,9 +11,25 @@ import { sheetRequirementStatus } from "../services/ask/columns.js";
 import { qReq } from "../services/quarters/context.js";
 import { liveMatch, rematch, invalidatePool } from "../services/matching/service.js";
 import { getSkillIndex, newResolveContext, resolveTokens, invalidateSkillIndex } from "../services/skills/index.js";
+import { asksPhrase, requirementPhraseClause, skillPhrases } from "../services/skills/poolSearch.js";
 import { aiExplainMatches } from "../services/ai/assist.js";
 import { matchesWorkbook } from "../services/export/excel.js";
 import type { MatchOutcome } from "../services/matching/engine.js";
+
+function shownSkills(
+  skills: { minProficiency: number | null; skill: { name: string } }[],
+  phrases: string[],
+  index: Awaited<ReturnType<typeof getSkillIndex>> | null,
+  limit: number,
+) {
+  const tagged = skills.map((skill) => ({
+    name: skill.skill.name,
+    matched: Boolean(index && phrases.some((phrase) => asksPhrase(skill.skill.name, skill.minProficiency, phrase, index))),
+  }));
+  const matched = tagged.filter((skill) => skill.matched);
+  const rest = tagged.filter((skill) => !skill.matched);
+  return [...matched, ...rest].slice(0, Math.max(limit, matched.length));
+}
 
 export const requirementsRouter = Router();
 
@@ -37,14 +53,12 @@ requirementsRouter.get(
     else if (status !== "ALL") where.status = status as Prisma.EnumRequirementStatusFilter["equals"];
     if (requirementStatus) where.raw = { path: ["Requirement Status"], equals: requirementStatus };
     if (priority) where.priority = priority as Prisma.EnumPriorityFilter["equals"];
-    if (q) {
-      where.OR = [
-        { rgsId: { contains: q, mode: "insensitive" } },
-        { title: { contains: q, mode: "insensitive" } },
-        { account: { contains: q, mode: "insensitive" } },
-        { location: { contains: q, mode: "insensitive" } },
-        { mandatorySkillsRaw: { contains: q, mode: "insensitive" } },
-      ];
+    const phrases = q ? skillPhrases(q) : [];
+    const searchPhrases = phrases.length ? phrases : q ? [q] : [];
+    const index = searchPhrases.length ? await getSkillIndex() : null;
+    if (index) {
+      const existing = Array.isArray(where.AND) ? where.AND : where.AND ? [where.AND] : [];
+      where.AND = [...existing, ...searchPhrases.map((phrase) => requirementPhraseClause(phrase, index))];
     }
     if (coverage === "EXACT") where.matches = { some: { tier: "EXACT" } };
     if (coverage === "NONE") where.matches = { none: {} };
@@ -82,8 +96,8 @@ requirementsRouter.get(
         priority: r.priority,
         status: r.status,
         requirementStatus: sheetRequirementStatus(r.raw, r.status),
-        mandatory: r.skills.filter((s) => s.importance === "MANDATORY").map((s) => s.skill.name),
-        desired: r.skills.filter((s) => s.importance === "DESIRED").map((s) => s.skill.name),
+        mandatory: shownSkills(r.skills.filter((s) => s.importance === "MANDATORY"), searchPhrases, index, 5),
+        desired: shownSkills(r.skills.filter((s) => s.importance === "DESIRED"), searchPhrases, index, 3),
         exact: r.poolExact,
         strong: r.poolStrong,
         partial: r.poolPartial,

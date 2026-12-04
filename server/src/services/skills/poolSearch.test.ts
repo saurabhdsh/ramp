@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SkillIndex } from "./normalizer.js";
-import { holdsPhrase, skillClause, skillPhrases } from "./poolSearch.js";
+import { asksPhrase, holdsPhrase, requirementPhraseClause, skillClause, skillPhrases } from "./poolSearch.js";
 
 const index = new SkillIndex(
   [
@@ -24,6 +24,17 @@ describe("talent pool skill search", () => {
     expect(text).toContain("base");
     expect(text).not.toContain("e2");
     expect(text).toContain("gte");
+  });
+
+  it("finds an open requirement that asks for every comma-separated skill", () => {
+    const text = JSON.stringify(requirementPhraseClause("Dynatrace E3", index));
+    expect(text).toContain("e3");
+    expect(text).toContain("desiredSkillsRaw");
+    expect(text).toContain("Request Id");
+    expect(text).not.toContain("e2");
+    expect(asksPhrase("Dynatrace E4", null, "Dynatrace E3", index)).toBe(true);
+    expect(asksPhrase("Dynatrace E2", null, "Dynatrace E3", index)).toBe(false);
+    expect(asksPhrase("Python", null, "Python", index)).toBe(true);
   });
 
   it("explains a row by the skill that met the phrase", () => {
