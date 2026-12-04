@@ -145,6 +145,21 @@ export function PriorityBadge({ priority }: { priority: string }) {
   return <span className={clsx("chip font-semibold", s)}>{priority}</span>;
 }
 
+export const REQUIREMENT_STATUS_LABEL: Record<string, string> = {
+  OPEN: "Requirement Status Open",
+  SOURCING: "Requirement Status In Progress",
+  PROPOSED: "Requirement Status Proposed",
+  ON_HOLD: "Requirement Status On Hold",
+  FULFILLED: "Requirement Status Fulfilled",
+  CANCELLED: "Requirement Status Cancelled",
+};
+
+export function requirementStatusLabel(status: string, sheet?: string | null) {
+  const word = sheet?.trim();
+  if (word) return `Requirement Status ${word}`;
+  return REQUIREMENT_STATUS_LABEL[status] ?? `Requirement Status ${status.replaceAll("_", " ").toLowerCase()}`;
+}
+
 const RGS_STATUS: Record<string, string> = {
   OPEN: "bg-[#e3f0fd] text-[#0058ae]",
   SOURCING: "bg-amber-50 text-amber-700",
@@ -153,8 +168,16 @@ const RGS_STATUS: Record<string, string> = {
   FULFILLED: "bg-emerald-50 text-emerald-700",
   CANCELLED: "bg-[var(--bg-muted)] text-[var(--ink-faint)] line-through",
 };
-export function RgsStatusBadge({ status }: { status: string }) {
-  return <span className={clsx("chip", RGS_STATUS[status] ?? "bg-[var(--bg-muted)]")}>{status.replace("_", " ").toLowerCase()}</span>;
+export function RgsStatusBadge({ status, sheet }: { status: string; sheet?: string | null }) {
+  const word = (sheet ?? "").toLowerCase();
+  const tone = word.includes("lock")
+    ? "bg-[var(--bg-muted)] text-[var(--ink)]"
+    : word.includes("progress")
+      ? RGS_STATUS.SOURCING
+      : word.includes("propos")
+        ? RGS_STATUS.PROPOSED
+        : RGS_STATUS[status] ?? "bg-[var(--bg-muted)]";
+  return <span className={clsx("chip", tone)}>{requirementStatusLabel(status, sheet)}</span>;
 }
 
 const STAGE_STYLE: Record<Stage, string> = {

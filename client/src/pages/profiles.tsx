@@ -365,20 +365,16 @@ type PipeRow = {
 };
 type BoardCard = {
   id: string; rgsId: string; title: string; account: string | null; priority: string; status: string;
-  open: number; positions: number; location: string | null; workMode: string | null;
+  open: number; positions: number; location: string | null; workMode: string | null; requirementStatus?: string;
   exact: number; strong: number; partial: number; mappable: number;
   people: { id: string; stage: Stage; scoreAtAdd: number | null; profile: PipePerson }[];
 };
 type Board = {
   counts: { open: number; inProgress: number; proposed: number; seats: number; mappable: number; people: Record<string, number> };
-  columns: { OPEN: BoardCard[]; SOURCING: BoardCard[]; PROPOSED: BoardCard[] };
+  requirementStatuses?: { label: string; count: number }[];
+  columns: Record<string, BoardCard[]>;
 };
 
-const RGS_COLUMNS: { key: keyof Board["columns"]; label: string; hint: string }[] = [
-  { key: "OPEN", label: "Open", hint: "Requirement status: Open" },
-  { key: "SOURCING", label: "In progress", hint: "Requirement status: In Progress" },
-  { key: "PROPOSED", label: "Proposed", hint: "Requirement status: Proposed" },
-];
 const PERSON_STAGES: Stage[] = ["SHORTLISTED", "PROPOSED", "INTERVIEW", "SELECTED", "REJECTED", "WITHDRAWN"];
 
 export function PipelinePage() {
@@ -398,7 +394,7 @@ export function PipelinePage() {
     if (!needle) return src;
     const hit = (c: BoardCard) =>
       [c.rgsId, c.title, c.account, c.location, ...c.people.flatMap((p) => [p.profile.name, p.profile.employeeId])].some((v) => v?.toLowerCase().includes(needle));
-    return { OPEN: src.OPEN.filter(hit), SOURCING: src.SOURCING.filter(hit), PROPOSED: src.PROPOSED.filter(hit) };
+    return Object.fromEntries(Object.entries(src).map(([label, cards]) => [label, cards.filter(hit)]));
   }, [board.data, needle]);
 
   if (board.isLoading || people.isLoading) return <Skeleton className="h-96" />;
@@ -411,24 +407,26 @@ export function PipelinePage() {
       <PageHeader
         eyebrow="Fulfilment"
         title="Pipeline"
-        subtitle="Open, in progress, and proposed RGS from the sheet, and the people shortlisted against them."
+        subtitle="Each column is a Requirement Status from the Open RGS sheet, including Open and Locked, and the people shortlisted against them."
       />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Link to="/requirements?status=OPEN" className="block"><MetricCard label="Open" value={counts.open} hint="Not yet being worked" /></Link>
-        <Link to="/requirements?status=SOURCING" className="block"><MetricCard label="In progress" value={counts.inProgress} hint="Sourcing from the talent pool" /></Link>
-        <Link to="/requirements?status=PROPOSED" className="block"><MetricCard label="Proposed" value={counts.proposed} hint="A person has been proposed" /></Link>
+        {(board.data?.requirementStatuses ?? []).map((status) => (
+          <Link key={status.label} to={`/requirements?requirementStatus=${encodeURIComponent(status.label)}`} className="block">
+            <MetricCard label={`Requirement Status ${status.label}`} value={status.count} hint="Requirement Status column on the Open RGS sheet. Included in Open RGS." />
+          </Link>
+        ))}
         <MetricCard label="Can be mapped" value={counts.mappable} hint={`Exact or strong fit, each person once · ${counts.seats} open RGS`} tone={counts.mappable ? "good" : undefined} />
       </div>
       <input className={inputClass + " w-full max-w-md"} placeholder="Search an RGS, account, or person…" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="grid items-start gap-4 xl:grid-cols-3">
-        {RGS_COLUMNS.map((col) => {
-          const cards = columns?.[col.key] ?? [];
+        {(board.data?.requirementStatuses ?? []).map((col) => {
+          const cards = columns?.[col.label] ?? [];
           return (
-            <section key={col.key} className="rounded-2xl bg-[var(--bg-muted)] p-3">
+            <section key={col.label} className="rounded-2xl bg-[var(--bg-muted)] p-3">
               <div className="mb-3 flex items-center justify-between px-1">
                 <div>
-                  <div className="text-[13px] font-semibold">{col.label}</div>
-                  <div className="text-[11px] text-[var(--ink-muted)]">{col.hint}</div>
+                  <div className="text-[13px] font-semibold">Requirement Status {col.label}</div>
+                  <div className="text-[11px] text-[var(--ink-muted)]">Requirement Status column on the Open RGS sheet.</div>
                 </div>
                 <span className="tabular text-[12px] text-[var(--ink-muted)]">{cards.length}</span>
               </div>
@@ -457,7 +455,7 @@ export function PipelinePage() {
                     )}
                   </div>
                 ))}
-                {!cards.length && <div className="px-1 py-6 text-center text-[12px] text-[var(--ink-muted)]">No RGS in this stage.</div>}
+                {!cards.length && <div className="px-1 py-6 text-center text-[12px] text-[var(--ink-muted)]">No RGS with this Requirement Status.</div>}
               </div>
             </section>
           );

@@ -460,6 +460,21 @@ export function columnValue(record: Record<string, string>, header: string): str
   return key ? record[key] : "";
 }
 
+/** The words in the Requirement Status column, such as Open or Locked. */
+export function sheetRequirementStatus(raw: unknown, stored = ""): string {
+  const source = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const record: Record<string, string> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (value == null || value === "") continue;
+    const text = String(value).replace(/\s+/g, " ").trim();
+    if (text) record[key] = text;
+  }
+  const sheet = columnValue(record, "Requirement Status");
+  if (sheet) return sheet;
+  const known: Record<string, string> = { OPEN: "Open", SOURCING: "In Progress", PROPOSED: "Proposed", ON_HOLD: "On Hold", FULFILLED: "Fulfilled", CANCELLED: "Cancelled" };
+  return known[stored] ?? (stored || "Open");
+}
+
 /** The RGS people ask about is the Request Id column. */
 export function requestIdFromRecord(record: Record<string, string>): string {
   return columnValue(record, "Request Id").replace(/\.0$/, "").trim();
@@ -491,6 +506,7 @@ export function asksForRequestor(question: string): boolean {
 export function rgsFactHeaders(question: string, headers: string[]): string[] {
   const key = headerKey(question);
   if (/\b(mapp|match|fits?|candidates?|profiles?|who can|fulfil)\b/.test(key)) return [];
+  if (/\brequirement status\b/.test(key)) return questionColumns(question, headers).filter((column) => !column.skill).map((column) => column.header);
   if (/\b(status|details?|describe)\b/.test(key) && !/\b(primary|secondary|competenc|requestor|requester)\b/.test(key)) return [];
   return questionColumns(question, headers).filter((column) => !column.skill).map((column) => column.header);
 }

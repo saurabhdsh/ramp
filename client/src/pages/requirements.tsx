@@ -6,7 +6,7 @@ import { api, downloadFile, qs } from "../lib/api";
 import type { MatchItem, Stage, Tier } from "../lib/types";
 import { useAuth } from "../stores/auth";
 import {
-  AvailabilityBadge, Avatar, Button, Card, EmptyState, ErrorState, MetricCard, PageHeader, Pager, PriorityBadge, RgsStatusBadge, ScoreBar,
+  AvailabilityBadge, Avatar, Button, Card, EmptyState, ErrorState, MetricCard, PageHeader, Pager, PriorityBadge, REQUIREMENT_STATUS_LABEL, RgsStatusBadge, ScoreBar,
   Skeleton, SkillChip, StageBadge, TierBadge, Toggle, fmtDate, inputClass, selectClass, td, th,
 } from "../components/ui";
 
@@ -14,7 +14,7 @@ import {
 
 type RgsRow = {
   id: string; rgsId: string; title: string; account: string | null; location: string | null; experience: string; grade: string | null;
-  positions: number; filled: number; startDate: string | null; priority: string; status: string; mandatory: string[]; desired: string[];
+  positions: number; filled: number; startDate: string | null; priority: string; status: string; requirementStatus?: string; mandatory: string[]; desired: string[];
   exact: number; strong: number; partial: number; bestScore: number | null; pipeline: number;
 };
 
@@ -22,7 +22,8 @@ export function RequirementsPage() {
   const [params, setParams] = useSearchParams();
   const nav = useNavigate();
   const [q, setQ] = useState(params.get("q") ?? "");
-  const status = params.get("status") ?? "ACTIVE";
+  const requirementStatus = params.get("requirementStatus") ?? "";
+  const status = params.get("status") ?? (requirementStatus ? "ALL" : "ACTIVE");
   const priority = params.get("priority") ?? "";
   const coverage = params.get("coverage") ?? "";
   const page = Number(params.get("page") ?? 1);
@@ -34,8 +35,8 @@ export function RequirementsPage() {
     setParams(next, { replace: true });
   };
   const list = useQuery({
-    queryKey: ["requirements", status, priority, coverage, page, params.get("q")],
-    queryFn: () => api<{ total: number; page: number; pageSize: number; items: RgsRow[] }>(`/api/requirements?${qs({ status, priority, coverage, page, q: params.get("q") ?? "" })}`),
+    queryKey: ["requirements", status, requirementStatus, priority, coverage, page, params.get("q")],
+    queryFn: () => api<{ total: number; page: number; pageSize: number; items: RgsRow[] }>(`/api/requirements?${qs({ status, requirementStatus, priority, coverage, page, q: params.get("q") ?? "" })}`),
   });
 
   return (
@@ -60,12 +61,32 @@ export function RequirementsPage() {
         >
           <input className={inputClass} placeholder="Search RGS ID, role, account, skill…" value={q} onChange={(e) => setQ(e.target.value)} />
         </form>
-        <select className={selectClass + " w-40"} value={status} onChange={(e) => set("status", e.target.value)}>
-          <option value="ACTIVE">Active</option>
-          <option value="ALL">All statuses</option>
-          {["OPEN", "SOURCING", "PROPOSED", "ON_HOLD", "FULFILLED", "CANCELLED"].map((s) => (
-            <option key={s} value={s}>
-              {s.replace("_", " ").toLowerCase()}
+        <select
+          className={selectClass + " w-64"}
+          value={requirementStatus ? `sheet:${requirementStatus}` : status}
+          onChange={(e) => {
+            const value = e.target.value;
+            const next = new URLSearchParams(params);
+            next.delete("page");
+            if (value.startsWith("sheet:")) {
+              next.set("requirementStatus", value.slice(6));
+              next.delete("status");
+            } else {
+              next.delete("requirementStatus");
+              if (value && value !== "ACTIVE") next.set("status", value);
+              else next.delete("status");
+            }
+            setParams(next, { replace: true });
+          }}
+        >
+          <option value="ACTIVE">All active</option>
+          <option value="ALL">All requirement statuses</option>
+          {requirementStatus && !["Open", "In Progress", "Proposed", "On Hold", "Fulfilled", "Cancelled"].includes(requirementStatus) && (
+            <option value={`sheet:${requirementStatus}`}>Requirement Status {requirementStatus}</option>
+          )}
+          {Object.entries(REQUIREMENT_STATUS_LABEL).map(([value, label]) => (
+            <option key={value} value={`sheet:${label.replace("Requirement Status ", "")}`}>
+              {label}
             </option>
           ))}
         </select>
@@ -100,7 +121,7 @@ export function RequirementsPage() {
                 <th className={th}>Need by</th>
                 <th className={th}>Talent pool</th>
                 <th className={th}>Best</th>
-                <th className={th}>Status</th>
+                <th className={th}>Requirement Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--line-soft)]">
@@ -144,7 +165,7 @@ export function RequirementsPage() {
                   </td>
                   <td className={td}>{r.bestScore !== null ? <span className="tabular font-semibold">{r.bestScore.toFixed(0)}</span> : <span className="text-[var(--ink-faint)]">—</span>}</td>
                   <td className={td}>
-                    <RgsStatusBadge status={r.status} />
+                    <RgsStatusBadge status={r.status} sheet={r.requirementStatus} />
                   </td>
                 </tr>
               ))}
@@ -382,7 +403,7 @@ export function RequirementDetailPage() {
         subtitle={
           <span className="flex flex-wrap items-center gap-2">
             <PriorityBadge priority={r.priority} />
-            <RgsStatusBadge status={r.status} />
+            <RgsStatusBadge status={r.status} sheet={sheetCell(r.raw, "Requirement Status")} />
             <span>
               Need by {fmtDate(r.startDate)} · {r.location ?? "Any location"} · {r.experience} · grade {r.grade ?? "any"}
             </span>
@@ -569,11 +590,11 @@ export function RequirementDetailPage() {
             {can("requirement:write") && (
               <div className="mt-4 grid grid-cols-2 gap-2">
                 <select className={selectClass} value={r.status} onChange={(e) => patch.mutate({ status: e.target.value })}>
-                  {["OPEN", "SOURCING", "PROPOSED", "ON_HOLD", "FULFILLED", "CANCELLED"].map((s) => (
-                    <option key={s} value={s}>
-                      {s.replace("_", " ").toLowerCase()}
-                    </option>
-                  ))}
+                {Object.entries(REQUIREMENT_STATUS_LABEL).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
                 </select>
                 <select className={selectClass} value={r.priority} onChange={(e) => patch.mutate({ priority: e.target.value })}>
                   <option>P1</option>

@@ -10,6 +10,7 @@ type Dash = {
     rgsOpen: number; rgsInProgress: number; rgsProposed: number; offshore: number; onsite: number;
     exactCoverage: number; p1Open: number;
   };
+  requirementStatuses?: { label: string; count: number }[];
   fulfillment: { label: string; count: number }[];
   poolStatus: { status: string; count: number }[];
   skillGap: { skill: string; demand: number; supply: number }[];
@@ -51,10 +52,12 @@ export function DashboardPage() {
       <section className="space-y-3">
         <h2 className="text-[13px] font-semibold">Open RGS</h2>
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <Link to="/requirements" className="block"><MetricCard label="Open RGS" value={m.activeRgs} hint="Every active row: Open, In Progress, and Proposed" /></Link>
-          <Link to="/requirements?status=OPEN" className="block"><MetricCard label="Open" value={m.rgsOpen} hint={`Requirement status Open only. ${m.rgsInProgress} in progress and ${m.rgsProposed} proposed are counted in Open RGS, not here.`} /></Link>
-          <Link to="/requirements?status=SOURCING" className="block"><MetricCard label="In progress" value={m.rgsInProgress} hint="Requirement status: In Progress. Included in Open RGS." /></Link>
-          <Link to="/requirements?status=PROPOSED" className="block"><MetricCard label="Proposed" value={m.rgsProposed} hint="Requirement status: Proposed. Included in Open RGS." /></Link>
+          <Link to="/requirements" className="block"><MetricCard label="Open RGS" value={m.activeRgs} hint="Every active row on the Open RGS sheet. The Requirement Status cards are the values in that column." /></Link>
+          {(d.requirementStatuses ?? []).map((status) => (
+            <Link key={status.label} to={`/requirements?requirementStatus=${encodeURIComponent(status.label)}`} className="block">
+              <MetricCard label={`Requirement Status ${status.label}`} value={status.count} hint="Requirement Status column on the Open RGS sheet. Included in Open RGS." />
+            </Link>
+          ))}
           <MetricCard label="Offshore" value={m.offshore} hint="Onsite / Offshore = Offshore" />
           <MetricCard label="Onsite" value={m.onsite} hint="Onsite / Offshore = Onsite" />
           <MetricCard label="Pool can cover" value={`${m.exactCoverage}%`} hint="Open RGS the available pool can fill exactly" tone={m.exactCoverage >= 70 ? "good" : "warn"} />

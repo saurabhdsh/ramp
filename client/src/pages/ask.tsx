@@ -8,7 +8,7 @@ import type { ProfileCard } from "../lib/types";
 import { AvailabilityBadge, PriorityBadge, RgsStatusBadge, ScoreBar, SkillChip, TierBadge, Avatar, Toggle } from "../components/ui";
 
 type Block =
-  | { type: "requirement"; requirement: { id: string; rgsId: string; title: string; account: string | null; location: string | null; experience: string; grade: string | null; positions: number; status: string; priority: string; mandatory: string[]; desired: string[] } }
+  | { type: "requirement"; requirement: { id: string; rgsId: string; title: string; account: string | null; location: string | null; experience: string; grade: string | null; positions: number; status: string; requirementStatus?: string; priority: string; mandatory: string[]; desired: string[] } }
   | { type: "profiles"; title: string; rgsId?: string; requirementId?: string; items: ProfileCard[] }
   | { type: "requirements"; title: string; items: { id: string; rgsId: string; title: string; score?: number; tier?: string; detail?: string; priority?: string }[] }
   | { type: "stats"; title: string; items: { label: string; value: number | string }[] };
@@ -97,7 +97,7 @@ function BlockView({ b }: { b: Block }) {
           </Link>
           <span className="text-[13px] font-semibold">{r.title}</span>
           <PriorityBadge priority={r.priority} />
-          <RgsStatusBadge status={r.status} />
+          <RgsStatusBadge status={r.status} sheet={r.requirementStatus} />
         </div>
         <div className="mt-1 text-[12px] text-[var(--ink-muted)]">
           {r.account} · {r.location ?? "Any location"} · {r.experience} · Grade {r.grade ?? "any"}

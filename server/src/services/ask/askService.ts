@@ -8,7 +8,7 @@ import { askUsesOpenAI, getMatchConfig } from "../settings/index.js";
 import { complete, extractJson, providerLabel } from "../ai/provider.js";
 import { matchRequirement, type MatchOutcome, type RequirementInput } from "../matching/engine.js";
 import { ACTIVE_RGS_STATUSES, liveMatch, loadPool, matchesForProfile } from "../matching/service.js";
-import { asksForRequestor, buildSheetCells, cellMatches, columnValue, greetingReply, headerKey, heldLevel, isBreakupQuestion, matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, requestIdFromRecord, rgsFactHeaders, skillAsk, wantsAvailableProfiles, type ColumnPlan } from "./columns.js";
+import { asksForRequestor, buildSheetCells, cellMatches, columnValue, greetingReply, headerKey, heldLevel, isBreakupQuestion, matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, requestIdFromRecord, rgsFactHeaders, sheetRequirementStatus, skillAsk, wantsAvailableProfiles, type ColumnPlan } from "./columns.js";
 import { understandQuestion, type FreeAsk } from "./understand.js";
 import { bareOpenRgsQuestion, bestAccountName, extractAccountPhrase, matchRgsTokens, parseIntentRules, type Intent } from "./intent.js";
 
@@ -34,7 +34,7 @@ export type AskResponse = {
   answer: string;
   intent: Intent;
   blocks: (
-    | { type: "requirement"; requirement: { id: string; rgsId: string; title: string; account: string | null; location: string | null; experience: string; grade: string | null; positions: number; status: string; priority: string; mandatory: string[]; desired: string[] } }
+    | { type: "requirement"; requirement: { id: string; rgsId: string; title: string; account: string | null; location: string | null; experience: string; grade: string | null; positions: number; status: string; requirementStatus: string; priority: string; mandatory: string[]; desired: string[] } }
     | { type: "profiles"; title: string; rgsId?: string; requirementId?: string; items: ProfileCard[] }
     | { type: "requirements"; title: string; items: { id: string; rgsId: string; title: string; score?: number; tier?: string; detail?: string; priority?: string }[] }
     | { type: "stats"; title: string; items: { label: string; value: number | string }[] }
@@ -771,12 +771,12 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
           requirement: {
             id: req.id, rgsId: shownId, title: req.title, account: req.account, location: req.location,
             experience: fmtExp(req.minExperience, req.maxExperience), grade: req.grade, positions: req.positions,
-            status: req.status, priority: req.priority, mandatory, desired,
+            status: req.status, requirementStatus: sheetRequirementStatus(req.raw, req.status), priority: req.priority, mandatory, desired,
           },
         });
         const mappable = req.poolExact + req.poolStrong + req.poolPartial;
         if (intent.kind === "RGS_STATUS") {
-          parts.push(`**RGS ${shownId}** — ${req.title}${req.account ? ` for ${req.account}` : ""}. Status ${req.status.toLowerCase()}${req.workMode ? `, ${req.workMode}` : ""}${req.location ? `, ${req.location}` : ""}. Needs ${mandatory.join(", ") || "no mandatory skills recorded"}; ${fmtExp(req.minExperience, req.maxExperience)}. From the whole talent pool, ${mappable} can be mapped: ${req.poolExact} exact, ${req.poolStrong} strong, ${req.poolPartial} partial. ${req.poolExact >= 1 ? "At least one exact fit." : "No exact fit."}`);
+          parts.push(`**RGS ${shownId}** — ${req.title}${req.account ? ` for ${req.account}` : ""}. Requirement Status ${sheetRequirementStatus(req.raw, req.status)}${req.workMode ? `, ${req.workMode}` : ""}${req.location ? `, ${req.location}` : ""}. Needs ${mandatory.join(", ") || "no mandatory skills recorded"}; ${fmtExp(req.minExperience, req.maxExperience)}. From the whole talent pool, ${mappable} can be mapped: ${req.poolExact} exact, ${req.poolStrong} strong, ${req.poolPartial} partial. ${req.poolExact >= 1 ? "At least one exact fit." : "No exact fit."}`);
           continue;
         }
         const live = await liveMatch(req.id, {}, 50);
@@ -892,7 +892,7 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
             rgsId: spokenRgs(r.raw, r.rgsId),
             title: r.title,
             priority: r.priority,
-            detail: `${r.poolExact + r.poolStrong + r.poolPartial} can be mapped · ${r.workMode ?? "—"} · ${r.location ?? "—"}`,
+            detail: `Requirement Status ${sheetRequirementStatus(r.raw, r.status)} · ${r.poolExact + r.poolStrong + r.poolPartial} can be mapped · ${r.workMode ?? "—"} · ${r.location ?? "—"}`,
           })),
         });
       }

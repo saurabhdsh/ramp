@@ -6,6 +6,7 @@ import { audit } from "../lib/audit.js";
 import { conflict, notFound } from "../lib/errors.js";
 import { validate } from "../middleware/error.js";
 import { requirePermission } from "../middleware/auth.js";
+import { sheetRequirementStatus } from "../services/ask/columns.js";
 import { invalidatePool } from "../services/matching/service.js";
 
 export const pipelineRouter = Router();
@@ -28,6 +29,7 @@ pipelineRouter.get(
           account: true,
           priority: true,
           status: true,
+          raw: true,
           positions: true,
           filled: true,
           location: true,
@@ -59,20 +61,29 @@ pipelineRouter.get(
         distinct: ["profileId"],
       }),
     ]);
-    const columns: Record<(typeof ACTIVE_RGS)[number], unknown[]> = { OPEN: [], SOURCING: [], PROPOSED: [] };
+    const columns: Record<string, unknown[]> = {};
+    const requirementStatusCounts = new Map<string, number>();
+    let open = 0;
+    let inProgress = 0;
+    let proposed = 0;
     let seats = 0;
     for (const r of reqs) {
       if (r.status !== "OPEN" && r.status !== "SOURCING" && r.status !== "PROPOSED") continue;
-      const open = 1;
-      seats += open;
-      columns[r.status].push({
+      if (r.status === "OPEN") open += 1;
+      else if (r.status === "SOURCING") inProgress += 1;
+      else proposed += 1;
+      const requirementStatus = sheetRequirementStatus(r.raw, r.status);
+      requirementStatusCounts.set(requirementStatus, (requirementStatusCounts.get(requirementStatus) ?? 0) + 1);
+      seats += 1;
+      (columns[requirementStatus] ??= []).push({
         id: r.id,
         rgsId: r.rgsId,
         title: r.title,
         account: r.account,
         priority: r.priority,
         status: r.status,
-        open,
+        requirementStatus,
+        open: 1,
         positions: r.positions,
         location: r.location,
         workMode: r.workMode,
@@ -84,8 +95,8 @@ pipelineRouter.get(
         people: r.pipeline,
       });
     }
-    for (const key of ACTIVE_RGS) {
-      columns[key].sort((a, b) => {
+    for (const list of Object.values(columns)) {
+      list.sort((a, b) => {
         const left = a as { people: unknown[]; priority: string; startDate: Date | null; rgsId: string };
         const right = b as { people: unknown[]; priority: string; startDate: Date | null; rgsId: string };
         return (
@@ -99,7 +110,10 @@ pipelineRouter.get(
     const people: Record<string, number> = {};
     for (const s of stages) people[s.stage] = s._count;
     res.json({
-      counts: { open: columns.OPEN.length, inProgress: columns.SOURCING.length, proposed: columns.PROPOSED.length, seats, people, mappable: mappable.length },
+      counts: { open, inProgress, proposed, seats, people, mappable: mappable.length },
+      requirementStatuses: [...requirementStatusCounts.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .map(([label, count]) => ({ label, count })),
       columns,
     });
   }),

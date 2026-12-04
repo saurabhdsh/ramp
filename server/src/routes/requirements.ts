@@ -7,6 +7,7 @@ import { audit } from "../lib/audit.js";
 import { badRequest, notFound } from "../lib/errors.js";
 import { validate } from "../middleware/error.js";
 import { requirePermission } from "../middleware/auth.js";
+import { sheetRequirementStatus } from "../services/ask/columns.js";
 import { liveMatch, rematch, invalidatePool } from "../services/matching/service.js";
 import { getSkillIndex, newResolveContext, resolveTokens, invalidateSkillIndex } from "../services/skills/index.js";
 import { aiExplainMatches } from "../services/ai/assist.js";
@@ -24,6 +25,7 @@ requirementsRouter.get(
   h(async (req, res) => {
     const q = String(req.query.q ?? "").trim();
     const status = String(req.query.status ?? "ACTIVE");
+    const requirementStatus = String(req.query.requirementStatus ?? "").trim();
     const priority = req.query.priority ? String(req.query.priority) : undefined;
     const coverage = req.query.coverage ? String(req.query.coverage) : undefined;
     const page = Math.max(1, Number(req.query.page ?? 1));
@@ -32,6 +34,7 @@ requirementsRouter.get(
     const where: Prisma.RequirementWhereInput = {};
     if (status === "ACTIVE") where.status = { in: ["OPEN", "SOURCING", "PROPOSED"] };
     else if (status !== "ALL") where.status = status as Prisma.EnumRequirementStatusFilter["equals"];
+    if (requirementStatus) where.raw = { path: ["Requirement Status"], equals: requirementStatus };
     if (priority) where.priority = priority as Prisma.EnumPriorityFilter["equals"];
     if (q) {
       where.OR = [
@@ -77,6 +80,7 @@ requirementsRouter.get(
         startDate: r.startDate,
         priority: r.priority,
         status: r.status,
+        requirementStatus: sheetRequirementStatus(r.raw, r.status),
         mandatory: r.skills.filter((s) => s.importance === "MANDATORY").map((s) => s.skill.name),
         desired: r.skills.filter((s) => s.importance === "DESIRED").map((s) => s.skill.name),
         exact: r.poolExact,

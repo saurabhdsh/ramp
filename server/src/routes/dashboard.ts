@@ -2,7 +2,7 @@ import { Router } from "express";
 import { h } from "../lib/http.js";
 import { prisma } from "../lib/prisma.js";
 import { requirePermission } from "../middleware/auth.js";
-import { availableForSkill } from "../services/ask/columns.js";
+import { availableForSkill, sheetRequirementStatus } from "../services/ask/columns.js";
 import { ACTIVE_RGS_STATUSES } from "../services/matching/service.js";
 
 export const dashboardRouter = Router();
@@ -16,7 +16,7 @@ dashboardRouter.get(
       prisma.requirement.findMany({
         where: active,
         select: {
-          id: true, rgsId: true, title: true, account: true, priority: true, positions: true, filled: true, startDate: true, createdAt: true, status: true, workMode: true,
+          id: true, rgsId: true, title: true, account: true, priority: true, positions: true, filled: true, startDate: true, createdAt: true, status: true, workMode: true, raw: true,
           poolExact: true, poolStrong: true, poolPartial: true,
           matches: { select: { score: true }, orderBy: { rank: "asc" }, take: 1 },
           skills: { where: { importance: "MANDATORY" }, select: { skill: { select: { name: true } } } },
@@ -51,8 +51,11 @@ dashboardRouter.get(
     const skillGap = topSkills.map((name) => ({ skill: name, demand: demand.get(name) ?? 0, supply: availableForSkill(name, people) }));
 
     const statusCount = Object.fromEntries(poolByStatus.map((p) => [p.status, p._count]));
+    const requirementStatusCounts = new Map<string, number>();
     const sheet = { open: 0, inProgress: 0, proposed: 0, offshore: 0, onsite: 0 };
     for (const r of reqs) {
+      const requirementStatus = sheetRequirementStatus(r.raw, r.status);
+      requirementStatusCounts.set(requirementStatus, (requirementStatusCounts.get(requirementStatus) ?? 0) + 1);
       if (r.status === "OPEN") sheet.open += 1;
       else if (r.status === "SOURCING") sheet.inProgress += 1;
       else if (r.status === "PROPOSED") sheet.proposed += 1;
@@ -98,6 +101,9 @@ dashboardRouter.get(
         exactCoverage: reqs.length ? Math.round((fulfil.EXACT / reqs.length) * 100) : 0,
         p1Open: reqs.filter((r) => r.priority === "P1").length,
       },
+      requirementStatuses: [...requirementStatusCounts.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .map(([label, count]) => ({ label, count })),
       fulfillment: Object.entries(fulfil).map(([k, v]) => ({ label: k, count: v })),
       poolStatus: Object.entries(statusCount).map(([k, v]) => ({ status: k, count: v })),
       skillGap,
