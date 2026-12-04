@@ -32,6 +32,16 @@ describe("free-form ask", () => {
     expect(plan?.skills).toEqual([{ raw: "dynatrace e3", base: "dynatrace", level: 3 }]);
   });
 
+  it("reads top skills for a customer as that customer's skill demand", () => {
+    const plan = understandQuestion("What are the top skills required for Humana", dict);
+    expect(plan?.requirements).toBe(true);
+    expect(plan?.people).toBe(false);
+    expect(plan?.breakup).toBe(true);
+    expect(plan?.accounts).toEqual(["Humana Inc"]);
+    expect(plan?.skills).toEqual([]);
+    expect(plan?.groups.some((group) => group.skill)).toBe(true);
+  });
+
   it("breaks open requirements down by skill for one customer", () => {
     const plan = understandQuestion("skill breakup for Humana", dict);
     expect(plan?.breakup).toBe(true);

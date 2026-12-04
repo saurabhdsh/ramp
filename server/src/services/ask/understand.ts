@@ -104,7 +104,8 @@ export function understandQuestion(question: string, dict: AskDictionary): FreeA
   const key = headerKey(question);
   const peopleWord = /\b(profile|profiles|people|person|candidate|candidates|resource|resources|associate|associates|someone|anybody|anyone)\b/.test(key);
   const requirementWord = /\b(rgs|requirement|requirements|demand|demands|opening|openings)\b/.test(key);
-  const breakup = isBreakupQuestion(question);
+  const asksForSkills = /\bskills?\b/.test(key) && /\b(top|most|required|needed|need|demand|common|main|key|mandatory|asked)\b/.test(key);
+  const breakup = isBreakupQuestion(question) || asksForSkills;
   const list = /\b(mention|show|list|who|which|name|names)\b/.test(key);
   const workMode = /\boffshore\b/.test(key) ? "offshore" : /\bonsite\b/.test(key) ? "onsite" : null;
   const foundSkills: FreeAsk["skills"] = [];
@@ -125,6 +126,7 @@ export function understandQuestion(question: string, dict: AskDictionary): FreeA
     return true;
   });
   const groups = breakup ? questionColumns(question, dict.headers).slice(0, 2) : [];
+  if (asksForSkills && !groups.some((group) => group.skill)) groups.unshift({ header: "Skill", skill: true });
   let people = peopleWord;
   let requirements = requirementWord || (!peopleWord && (breakup || accounts.length > 0 || !!workMode || groups.length > 0));
   if (!people && !requirements && skills.length) {

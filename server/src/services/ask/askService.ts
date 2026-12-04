@@ -524,10 +524,17 @@ async function answerRequirementAsk(plan: FreeAsk): Promise<{ answer: string; bl
         }
         const ordered = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
         const shown = ordered.slice(0, 12);
-        const title = group.skill ? "Open requirements by skill" : `Open requirements by ${group.header}`;
+        const title = group.skill ? "Top skills" : `Open requirements by ${group.header}`;
         blocks.push({ type: "stats", title: slice.label ? `${title}: ${slice.label}` : title, items: shown.length ? shown.map(([label, value]) => ({ label, value })) : [{ label: "Open requirements", value: 0 }] });
-        const listed = shown.slice(0, 8).map(([label, value]) => `${label} ${value}`).join(", ");
-        parts.push(`${slice.rows.length} open requirements${sliceScope ? ` for ${sliceScope}` : ""} split by ${group.skill ? "skill" : group.header}${listed ? `: ${listed}` : ""}.${ordered.length > shown.length ? ` Top ${shown.length} of ${ordered.length} values.` : ""}`);
+        const listed = shown.slice(0, 8).map(([label, value]) => (group.skill ? `${label} (${value})` : `${label} ${value}`)).join(", ");
+        if (group.skill) {
+          const who = sliceScope ? ` for ${sliceScope}` : "";
+          parts.push(listed
+            ? `The top skills on open requirements${who} are ${listed}. ${slice.rows.length} open requirement${slice.rows.length === 1 ? "" : "s"} in total. An open requirement is counted once under each mandatory skill.${ordered.length > shown.length ? ` Top ${shown.length} of ${ordered.length} skills.` : ""}`
+            : `There are no mandatory skills on open requirements${who}.`);
+        } else {
+          parts.push(`${slice.rows.length} open requirements${sliceScope ? ` for ${sliceScope}` : ""} split by ${group.header}${listed ? `: ${listed}` : ""}.${ordered.length > shown.length ? ` Top ${shown.length} of ${ordered.length} values.` : ""}`);
+        }
       }
     }
     return { blocks, answer: parts.join(" ") };
