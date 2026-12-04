@@ -179,7 +179,7 @@ export function InsightsPage() {
   const widest = shortages[0];
   const needle = qtext.trim().toLowerCase();
   const table = needle ? d.rows.filter((r) => r.name.toLowerCase().includes(needle) || r.category.toLowerCase().includes(needle)) : d.rows;
-  const chart = [...shortages].sort((a, b) => b.gap - a.gap).slice(0, 12);
+  const chart = [...demanded].sort((a, b) => b.demand - a.demand || b.supply - a.supply).slice(0, 12);
   return (
     <div className="space-y-6">
       <PageHeader
@@ -195,12 +195,13 @@ export function InsightsPage() {
       </div>
       <div className="grid gap-6 xl:grid-cols-[1.3fr_1fr]">
         <Card title="Demand vs supply">
+          <p className="mb-3 text-[12px] text-[var(--ink-muted)]">Black is open RGS asking for the skill. Blue is available or releasing people who hold it at the asked level or above. The twelve skills with the most open RGS are shown.</p>
           <div className="h-[420px] w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chart} margin={{ bottom: 64, left: 0, right: 8 }}>
+              <BarChart data={chart} margin={{ bottom: 64, left: 0, right: 8 }} barGap={2} barCategoryGap="20%">
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" vertical={false} />
                 <XAxis dataKey="name" tick={{ fontSize: 11, fill: "#1d1d1f" }} angle={-35} textAnchor="end" interval={0} />
-                <YAxis tick={{ fontSize: 11, fill: "#86868b" }} />
+                <YAxis tick={{ fontSize: 11, fill: "#86868b" }} allowDecimals={false} />
                 <Tooltip contentStyle={{ borderRadius: 12, border: "1px solid #e8e8ed", fontSize: 12 }} />
                 <Legend verticalAlign="top" wrapperStyle={{ fontSize: 11 }} />
                 <Bar dataKey="demand" name="Open RGS" fill="#1d1d1f" radius={[4, 4, 0, 0]} />

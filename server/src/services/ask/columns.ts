@@ -566,16 +566,50 @@ export function skillAsk(phrase: string): { base: string; level: number | null }
   return { base: base || key, level: band ? Number(band[1]) : null };
 }
 
-/** People who can fill this open-RGS skill. "Dynatrace E3" counts Dynatrace held at E3 or above. A person is counted once. */
-export function availableForSkill(skillName: string, holdings: { profileId: string; skillName: string; proficiency: number }[]): number {
-  const asked = skillAsk(skillName);
-  const people = new Set<string>();
-  for (const holding of holdings) {
-    if (!matchSkillNames(asked.base, [holding.skillName], false).length) continue;
-    if (asked.level != null && heldLevel(holding.skillName, holding.proficiency) < asked.level) continue;
-    people.add(holding.profileId);
+type SkillHolding = { profileId: string; skillName: string; proficiency: number };
+
+/**
+ * People who can fill each skill. "Dynatrace E3" counts Dynatrace held at E3 or above.
+ * A person is counted once per skill. Keyed by the id you pass in.
+ */
+export function peopleBySkill(skills: { id: string; name: string }[], holdings: SkillHolding[]): Map<string, Set<string>> {
+  const prepared = holdings.map((holding) => {
+    const nameKey = headerKey(holding.skillName);
+    return { profileId: holding.profileId, nameKey, padded: ` ${nameKey} `, level: heldLevel(holding.skillName, holding.proficiency) };
+  });
+  const byToken = new Map<string, number[]>();
+  prepared.forEach((holding, index) => {
+    for (const token of holding.nameKey.split(" ")) {
+      if (token.length < 3 || /^e\d$/.test(token)) continue;
+      const list = byToken.get(token);
+      if (list) list.push(index);
+      else byToken.set(token, [index]);
+    }
+  });
+  const out = new Map<string, Set<string>>();
+  for (const skill of skills) {
+    const asked = skillAsk(skill.name);
+    const people = new Set<string>();
+    const first = asked.base.split(" ")[0] ?? "";
+    if (first.length >= 3) {
+      const seen = new Set<number>();
+      for (const index of byToken.get(first) ?? []) {
+        if (seen.has(index)) continue;
+        seen.add(index);
+        const holding = prepared[index];
+        if (!holding || (holding.nameKey !== asked.base && !holding.padded.includes(` ${asked.base} `))) continue;
+        if (asked.level != null && holding.level < asked.level) continue;
+        people.add(holding.profileId);
+      }
+    }
+    out.set(skill.id, people);
   }
-  return people.size;
+  return out;
+}
+
+/** People who can fill this open-RGS skill. "Dynatrace E3" counts Dynatrace held at E3 or above. A person is counted once. */
+export function availableForSkill(skillName: string, holdings: SkillHolding[]): number {
+  return peopleBySkill([{ id: skillName, name: skillName }], holdings).get(skillName)?.size ?? 0;
 }
 
 /** E-level written on the skill name wins. Otherwise the stored proficiency is the band. */

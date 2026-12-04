@@ -9,6 +9,7 @@ import { validate } from "../middleware/error.js";
 import { requirePermission } from "../middleware/auth.js";
 import { invalidateSkillIndex } from "../services/skills/index.js";
 import { normKey } from "../services/skills/normalizer.js";
+import { peopleBySkill } from "../services/ask/columns.js";
 import { invalidatePool, rematch, ACTIVE_RGS_STATUSES } from "../services/matching/service.js";
 
 export const skillsRouter = Router();
@@ -72,7 +73,7 @@ skillsRouter.get(
       }),
       prisma.profileSkill.findMany({
         where: { profile: { isActive: true, status: { in: ["BENCH", "RELEASING", "ALLOCATED"] } } },
-        select: { skillId: true, profileId: true, profile: { select: { status: true } } },
+        select: { skillId: true, profileId: true, proficiency: true, skill: { select: { name: true } }, profile: { select: { status: true } } },
       }),
       prisma.requirement.findMany({
         where: { status: { in: [...ACTIVE_RGS_STATUSES] } },
@@ -112,12 +113,34 @@ skillsRouter.get(
     }
     const byId = new Map(skillRows.map((s) => [s.id, s]));
     const ids = [...new Set([...demand.keys(), ...supply.keys()])];
+    const targets = ids.flatMap((id) => {
+      const name = byId.get(id)?.name;
+      return name ? [{ id, name }] : [];
+    });
+    const benchHoldings = held
+      .filter((row) => row.profile.status !== "ALLOCATED")
+      .map((row) => ({ profileId: row.profileId, skillName: row.skill.name, proficiency: row.proficiency }));
+    const allocatedHoldings = held
+      .filter((row) => row.profile.status === "ALLOCATED")
+      .map((row) => ({ profileId: row.profileId, skillName: row.skill.name, proficiency: row.proficiency }));
+    const benchByName = peopleBySkill(targets, benchHoldings);
+    const allocatedByName = peopleBySkill(targets, allocatedHoldings);
+    const supplyCount = new Map<string, Set<string>>();
+    const allocatedCount = new Map<string, Set<string>>();
+    for (const id of ids) {
+      const available = new Set(supply.get(id) ?? []);
+      for (const person of benchByName.get(id) ?? []) available.add(person);
+      const busy = new Set(allocated.get(id) ?? []);
+      for (const person of allocatedByName.get(id) ?? []) busy.add(person);
+      supplyCount.set(id, available);
+      allocatedCount.set(id, busy);
+    }
     const rows = ids
       .map((id) => {
         const s = byId.get(id);
         if (!s) return null;
         const d = demand.get(id) ?? { positions: 0, rgs: 0, wanted: 0 };
-        const sup = supply.get(id)?.size ?? 0;
+        const sup = supplyCount.get(id)?.size ?? 0;
         return {
           skillId: id,
           name: s.name,
@@ -126,7 +149,7 @@ skillsRouter.get(
           wanted: d.wanted,
           rgs: d.rgs,
           supply: sup,
-          allocated: allocated.get(id)?.size ?? 0,
+          allocated: allocatedCount.get(id)?.size ?? 0,
           gap: d.positions - sup,
         };
       })
@@ -144,7 +167,7 @@ skillsRouter.get(
         const other = rel.fromId === s.skillId ? rel.toId : rel.toId === s.skillId ? rel.fromId : null;
         if (!other || other === s.skillId) continue;
         const name = byId.get(other)?.name;
-        const bench = supply.get(other)?.size ?? 0;
+        const bench = supplyCount.get(other)?.size ?? 0;
         if (!name || bench <= 0) continue;
         const prev = feeders.get(other);
         if (!prev || rel.weight > prev.weight) feeders.set(other, { name, weight: rel.weight, bench });
