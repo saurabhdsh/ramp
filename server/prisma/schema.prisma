@@ -155,10 +155,32 @@ model SkillRelation {
   @@unique([fromId, toId])
 }
 
+/// A financial-year quarter. FY27 Q3 is Oct–Dec 2026. Each quarter has its own open RGS book and talent pool.
+model Quarter {
+  id         String   @id @default(uuid())
+  /// Spoken label, such as "Q3 27"
+  label      String   @unique
+  /// The financial year that ends in March. 2027 is FY27.
+  fiscalYear Int
+  /// 1 Apr–Jun, 2 Jul–Sep, 3 Oct–Dec, 4 Jan–Mar
+  quarter    Int
+  startsOn   DateTime
+  endsOn     DateTime
+  createdAt  DateTime @default(now())
+
+  requirements Requirement[]
+  profiles     Profile[]
+  imports      ImportBatch[]
+
+  @@unique([fiscalYear, quarter])
+}
+
 /// One RGS (Resource Generation Sheet) open requirement.
 model Requirement {
   id                 String            @id @default(uuid())
-  rgsId              String            @unique
+  quarterId          String
+  quarter            Quarter           @relation(fields: [quarterId], references: [id])
+  rgsId              String
   title              String
   account            String?
   project            String?
@@ -192,6 +214,8 @@ model Requirement {
   matches  MatchResult[]
   pipeline PipelineEntry[]
 
+  @@unique([quarterId, rgsId])
+  @@index([quarterId, status])
   @@index([status])
   @@index([priority])
 }
@@ -213,7 +237,9 @@ model RequirementSkill {
 /// One employee in the deployable pool.
 model Profile {
   id             String             @id @default(uuid())
-  employeeId     String             @unique
+  quarterId      String
+  quarter        Quarter            @relation(fields: [quarterId], references: [id])
+  employeeId     String
   name           String
   email          String?
   grade          String?
@@ -241,6 +267,8 @@ model Profile {
   matches  MatchResult[]
   pipeline PipelineEntry[]
 
+  @@unique([quarterId, employeeId])
+  @@index([quarterId, status])
   @@index([status])
   @@index([location])
 }
@@ -298,6 +326,8 @@ model PipelineEntry {
 
 model ImportBatch {
   id          String       @id @default(uuid())
+  quarterId   String
+  quarter     Quarter      @relation(fields: [quarterId], references: [id])
   kind        ImportKind
   fileName    String
   sheetName   String?

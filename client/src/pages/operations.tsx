@@ -284,9 +284,19 @@ type ImportResult = {
   closed: number;
   rematch: { requirements: number; matches: number; ms: number } | null;
 };
-type Batch = { id: string; kind: string; fileName: string; sheetName: string | null; status: string; totalRows: number; inserted: number; updated: number; failed: number; newSkills: number; createdAt: string; createdBy: { name: string } | null };
+type Batch = { id: string; kind: string; fileName: string; sheetName: string | null; status: string; totalRows: number; inserted: number; updated: number; failed: number; newSkills: number; createdAt: string; createdBy: { name: string } | null; quarter?: { label: string } | null };
+type QuarterBook = {
+  id: string;
+  label: string;
+  range: string;
+  openRgs: number;
+  people: number;
+  rgsImport: { fileName: string; createdAt: string } | null;
+  poolImport: { fileName: string; createdAt: string } | null;
+};
+type QuarterList = { selectedId: string; quarters: QuarterBook[] };
 
-function ImportWizard({ kind, onDone }: { kind: "RGS" | "POOL"; onDone: () => void }) {
+function ImportWizard({ kind, quarterId, quarterLabel, onDone }: { kind: "RGS" | "POOL"; quarterId: string; quarterLabel: string; onDone: () => void }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -316,6 +326,7 @@ function ImportWizard({ kind, onDone }: { kind: "RGS" | "POOL"; onDone: () => vo
       fd.append("file", file!);
       fd.append("mapping", JSON.stringify(mapping));
       if (sheet) fd.append("sheetName", sheet);
+      if (quarterId) fd.append("quarterId", quarterId);
       fd.append("replaceMode", "true");
       return api<ImportResult>("/api/imports/commit", { method: "POST", body: fd });
     },
@@ -357,7 +368,7 @@ function ImportWizard({ kind, onDone }: { kind: "RGS" | "POOL"; onDone: () => vo
         <Upload size={18} className="text-[var(--ink-muted)]" />
         <div className="mt-2 text-[13px] font-medium">{file ? file.name : "Drop .xlsx or .csv here, or click to choose"}</div>
         <div className="mt-1 text-[11px] text-[var(--ink-muted)]">
-          The file name does not matter. This file becomes the current {kind === "RGS" ? "open RGS book" : "talent pool"}. Rows already in RAMP are updated by {kind === "RGS" ? "RGS ID" : "employee ID"}. {kind === "RGS" ? "Open RGS that are not in the file are closed and drop out of the counts." : "People who are not in the file drop out of the pool, so sample rows cannot add to your numbers."}
+          This file becomes the {kind === "RGS" ? "open RGS book" : "talent pool"} for {quarterLabel || "the selected quarter"} only. Other quarters stay as they are. Rows already in this quarter are updated by {kind === "RGS" ? "RGS ID" : "employee ID"}. {kind === "RGS" ? "Open RGS in this quarter that are not in the file are closed." : "People in this quarter who are not in the file drop out of this quarter's pool."}
         </div>
         <input ref={fileRef} type="file" accept=".xlsx,.xlsm,.csv" hidden onChange={(e) => pick(e.target.files?.[0])} />
       </div>
@@ -562,6 +573,19 @@ export function ImportsPage() {
   const qc = useQueryClient();
   const { can } = useAuth();
   const history = useQuery({ queryKey: ["imports"], queryFn: () => api<Batch[]>("/api/imports") });
+  const quarters = useQuery({ queryKey: ["quarters"], queryFn: () => api<QuarterList>("/api/quarters") });
+  const [year, setYear] = useState("27");
+  const [part, setPart] = useState("4");
+  const selectedId = sessionStorage.getItem("ramp_quarter") || quarters.data?.selectedId || "";
+  const selected = quarters.data?.quarters.find((quarter) => quarter.id === selectedId) ?? quarters.data?.quarters[0];
+  const choose = (id: string) => {
+    sessionStorage.setItem("ramp_quarter", id);
+    qc.invalidateQueries();
+  };
+  const createQuarter = useMutation({
+    mutationFn: (label: string) => api<{ id: string }>(`/api/quarters`, { method: "POST", body: JSON.stringify({ label }) }),
+    onSuccess: (quarter) => choose(quarter.id),
+  });
   const done = () => qc.invalidateQueries();
   const reset = useMutation({
     mutationFn: () => api<{ requirements: number; profiles: number }>("/api/imports/reset", { method: "POST" }),
@@ -572,14 +596,14 @@ export function ImportsPage() {
       <PageHeader
         eyebrow="Data"
         title="Imports"
-        subtitle="Upload your own open-RGS sheet and your own talent-pool sheet. Each file replaces that list, so the sample rows do not stay in the counts."
+        subtitle="Each financial quarter keeps its own open RGS sheet and talent pool. Q3 27 is October–December 2026. Importing a quarter does not change the others."
         actions={
           can("settings:write") ? (
             <Button
               variant="danger"
               disabled={reset.isPending}
               onClick={() => {
-                if (!confirm("Delete every open RGS and every person in the talent pool? Every count goes to 0. Users and matching rules stay.")) return;
+                if (!confirm("Delete every open RGS and every person in every quarter? Every count goes to 0. The quarters stay. Users and matching rules stay.")) return;
                 reset.mutate();
               }}
             >
@@ -594,9 +618,49 @@ export function ImportsPage() {
         </p>
       )}
       {reset.error && <ErrorState error={reset.error} />}
+      <Card title="Quarters">
+        <p className="mb-4 text-[12px] text-[var(--ink-muted)]">The year is the financial year. Q1 is April–June, Q2 July–September, Q3 October–December, and Q4 January–March. The sheets already in RAMP are Q3 27.</p>
+        <div className="mb-4 flex flex-wrap items-end gap-2">
+          <label className="text-[12px] text-[var(--ink-muted)]">
+            Quarter
+            <select className={selectClass + " mt-1 block w-24"} value={part} onChange={(e) => setPart(e.target.value)}>
+              <option value="1">Q1</option>
+              <option value="2">Q2</option>
+              <option value="3">Q3</option>
+              <option value="4">Q4</option>
+            </select>
+          </label>
+          <label className="text-[12px] text-[var(--ink-muted)]">
+            FY
+            <input className={inputClass + " mt-1 w-20"} value={year} onChange={(e) => setYear(e.target.value.replace(/\D/g, "").slice(0, 4))} />
+          </label>
+          <Button disabled={createQuarter.isPending || !year} onClick={() => createQuarter.mutate(`Q${part} ${year}`)}>
+            {createQuarter.isPending ? "Creating…" : `Create Q${part} ${year}`}
+          </Button>
+        </div>
+        {createQuarter.error && <div className="mb-3"><ErrorState error={createQuarter.error} /></div>}
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {quarters.data?.quarters.map((quarter) => (
+            <button
+              key={quarter.id}
+              type="button"
+              onClick={() => choose(quarter.id)}
+              className={`rounded-xl border p-3 text-left ${quarter.id === selected?.id ? "border-[var(--accent)] bg-[var(--bg-raised)]" : "border-[var(--line)]"}`}
+            >
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-[15px] font-semibold">{quarter.label}</span>
+                <span className="text-[11px] text-[var(--ink-muted)]">{quarter.range}</span>
+              </div>
+              <div className="mt-2 text-[12px]">Open RGS {quarter.openRgs} · Talent pool {quarter.people}</div>
+              <div className="mt-1 text-[11px] text-[var(--ink-muted)]">Open RGS sheet: {quarter.rgsImport?.fileName ?? "not imported yet"}</div>
+              <div className="text-[11px] text-[var(--ink-muted)]">Talent pool sheet: {quarter.poolImport?.fileName ?? "not imported yet"}</div>
+            </button>
+          ))}
+        </div>
+      </Card>
       <div className="grid gap-6 xl:grid-cols-2">
-        <ImportWizard kind="RGS" onDone={done} />
-        <ImportWizard kind="POOL" onDone={done} />
+        <ImportWizard kind="RGS" quarterId={selected?.id ?? ""} quarterLabel={selected?.label ?? ""} onDone={done} />
+        <ImportWizard kind="POOL" quarterId={selected?.id ?? ""} quarterLabel={selected?.label ?? ""} onDone={done} />
       </div>
       <Card title="Import history">
         {history.isLoading ? (
@@ -606,6 +670,7 @@ export function ImportsPage() {
             <thead className="border-b border-[var(--line)]">
               <tr>
                 <th className={th}>When</th>
+                <th className={th}>Quarter</th>
                 <th className={th}>Type</th>
                 <th className={th}>File</th>
                 <th className={th}>Rows</th>
@@ -617,6 +682,7 @@ export function ImportsPage() {
               {history.data?.map((b) => (
                 <tr key={b.id}>
                   <td className={td}>{new Date(b.createdAt).toLocaleString()}</td>
+                  <td className={td}>{b.quarter?.label ?? "—"}</td>
                   <td className={td}>
                     <span className="rounded bg-[var(--bg-muted)] px-1.5 py-0.5 font-mono text-[11px]">{b.kind}</span>
                   </td>

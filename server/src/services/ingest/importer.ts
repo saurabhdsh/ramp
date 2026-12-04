@@ -80,6 +80,7 @@ async function commitRequirementRow(
   mapping: Mapping,
   batchId: string,
   ctx: ResolveContext,
+  quarterId: string,
 ): Promise<"inserted" | "updated"> {
   const index = await getSkillIndex();
   const rgsId = asText(cell(row, mapping, "rgsId"))?.replace(/\.0$/, "");
@@ -149,9 +150,9 @@ async function commitRequirementRow(
     importBatchId: batchId,
   };
 
-  const existing = await prisma.requirement.findUnique({ where: { rgsId }, select: { id: true } });
+  const existing = await prisma.requirement.findUnique({ where: { quarterId_rgsId: { quarterId, rgsId } }, select: { id: true } });
   await prisma.$transaction(async (tx) => {
-    const req = await tx.requirement.upsert({ where: { rgsId }, update: data, create: { rgsId, ...data } });
+    const req = await tx.requirement.upsert({ where: { quarterId_rgsId: { quarterId, rgsId } }, update: data, create: { rgsId, quarterId, ...data } });
     // keep manual skill edits; replace sheet/AI-derived ones
     await tx.requirementSkill.deleteMany({ where: { requirementId: req.id, source: { in: ["SHEET", "TEXT", "AI"] } } });
     const manual = await tx.requirementSkill.findMany({ where: { requirementId: req.id }, select: { skillId: true } });
@@ -168,6 +169,7 @@ async function commitProfileRow(
   mapping: Mapping,
   batchId: string,
   ctx: ResolveContext,
+  quarterId: string,
 ): Promise<"inserted" | "updated"> {
   const index = await getSkillIndex();
   const employeeId = asText(cell(row, mapping, "employeeId"))?.replace(/\.0$/, "");
@@ -220,9 +222,9 @@ async function commitProfileRow(
     isActive: true,
     importBatchId: batchId,
   };
-  const existing = await prisma.profile.findUnique({ where: { employeeId }, select: { id: true } });
+  const existing = await prisma.profile.findUnique({ where: { quarterId_employeeId: { quarterId, employeeId } }, select: { id: true } });
   await prisma.$transaction(async (tx) => {
-    const p = await tx.profile.upsert({ where: { employeeId }, update: data, create: { employeeId, ...data } });
+    const p = await tx.profile.upsert({ where: { quarterId_employeeId: { quarterId, employeeId } }, update: data, create: { employeeId, quarterId, ...data } });
     await tx.profileSkill.deleteMany({ where: { profileId: p.id } });
     if (skills.size)
       await tx.profileSkill.createMany({ data: [...skills.entries()].map(([skillId, s]) => ({ profileId: p.id, skillId, ...s })) });
@@ -239,6 +241,7 @@ export async function commitImport(opts: {
   /** Kept for older clients. A successful import always replaces that list. */
   replaceMode?: boolean;
   actorId?: string;
+  quarterId?: string;
 }) {
   const defs = defsFor(opts.kind);
   const grid = await readGrid(opts.buffer, opts.fileName, defs, opts.sheetName);
@@ -246,8 +249,14 @@ export async function commitImport(opts: {
   const missing = defs.filter((d) => d.required && (mapping[d.field] === null || mapping[d.field] === undefined));
   if (missing.length) throw badRequest(`Map the required column(s): ${missing.map((m) => m.label).join(", ")}`);
 
+  const { requireQuarter, resolveQuarter } = await import("../quarters/service.js");
+  const { activeQuarterId } = await import("../quarters/context.js");
+  const quarter = opts.quarterId ? await requireQuarter(opts.quarterId) : await resolveQuarter(activeQuarterId());
+  const quarterId = quarter.id;
+
   const batch = await prisma.importBatch.create({
     data: {
+      quarterId,
       kind: opts.kind,
       fileName: opts.fileName,
       sheetName: grid.sheetName,
@@ -276,8 +285,8 @@ export async function commitImport(opts: {
     try {
       const r =
         opts.kind === "RGS"
-          ? await commitRequirementRow(grid, row, mapping, batch.id, ctx)
-          : await commitProfileRow(grid, row, mapping, batch.id, ctx);
+          ? await commitRequirementRow(grid, row, mapping, batch.id, ctx, quarterId)
+          : await commitProfileRow(grid, row, mapping, batch.id, ctx, quarterId);
       if (r === "inserted") inserted++;
       else updated++;
     } catch (err) {
@@ -293,13 +302,13 @@ export async function commitImport(opts: {
     const keep = [...seenKeys];
     if (opts.kind === "POOL") {
       const res = await prisma.profile.updateMany({
-        where: { employeeId: { notIn: keep }, isActive: true },
+        where: { quarterId, employeeId: { notIn: keep }, isActive: true },
         data: { isActive: false },
       });
       deactivated = res.count;
     } else {
       const res = await prisma.requirement.updateMany({
-        where: { rgsId: { notIn: keep }, status: { in: ["OPEN", "SOURCING", "PROPOSED", "ON_HOLD"] } },
+        where: { quarterId, rgsId: { notIn: keep }, status: { in: ["OPEN", "SOURCING", "PROPOSED", "ON_HOLD"] } },
         data: { status: "CANCELLED" },
       });
       closed = res.count;
@@ -322,7 +331,7 @@ export async function commitImport(opts: {
   });
 
   // refresh materialised matches: pool change affects every RGS
-  const rm = await rematch().catch((err) => {
+  const rm = await rematch(undefined, quarterId).catch((err) => {
     logger.error("rematch after import failed", { err: String(err) });
     return null;
   });

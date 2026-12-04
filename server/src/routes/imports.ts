@@ -10,6 +10,7 @@ import { requirePermission } from "../middleware/auth.js";
 import { commitImport, previewImport } from "../services/ingest/importer.js";
 import { clearImportedData } from "../services/ingest/reset.js";
 import { templateWorkbook } from "../services/export/excel.js";
+import { activeQuarterId } from "../services/quarters/context.js";
 
 export const importsRouter = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: env.UPLOAD_MAX_MB * 1024 * 1024, files: 1 } });
@@ -49,6 +50,7 @@ importsRouter.post(
       mapping,
       replaceMode: req.body.replaceMode === "true",
       actorId: req.user!.id,
+      quarterId: String(req.body.quarterId || activeQuarterId() || ""),
     });
     await audit(req.user!.id, "import.commit", "ImportBatch", result.batch.id, {
       kind,
@@ -68,7 +70,7 @@ importsRouter.get(
     const rows = await prisma.importBatch.findMany({
       orderBy: { createdAt: "desc" },
       take: 100,
-      select: { id: true, kind: true, fileName: true, sheetName: true, status: true, totalRows: true, inserted: true, updated: true, failed: true, newSkills: true, createdAt: true, finishedAt: true, createdBy: { select: { name: true } } },
+      select: { id: true, kind: true, fileName: true, sheetName: true, status: true, totalRows: true, inserted: true, updated: true, failed: true, newSkills: true, createdAt: true, finishedAt: true, createdBy: { select: { name: true } }, quarter: { select: { label: true } } },
     });
     res.json(rows);
   }),

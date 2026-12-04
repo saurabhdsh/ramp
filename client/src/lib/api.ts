@@ -26,6 +26,8 @@ async function authedFetch(path: string, init: RequestInit = {}) {
   if (init.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
   const token = getToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
+  const quarter = sessionStorage.getItem("ramp_quarter");
+  if (quarter) headers.set("X-Ramp-Quarter", quarter);
   let res = await fetch(path, { ...init, headers, credentials: "include" });
   if (res.status === 401 && !path.includes("/api/auth/login")) {
     const next = await refreshAccess();

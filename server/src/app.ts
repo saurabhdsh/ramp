@@ -17,6 +17,8 @@ import { skillsRouter } from "./routes/skills.js";
 import { allocationRouter } from "./routes/allocation.js";
 import { adminRouter } from "./routes/admin.js";
 import { searchRouter } from "./routes/search.js";
+import { quartersRouter } from "./routes/quarters.js";
+import { bindQuarter } from "./services/quarters/bind.js";
 
 export function createApp() {
   const app = express();
@@ -36,6 +38,8 @@ export function createApp() {
 
   const api = express.Router();
   api.use(apiLimit as unknown as express.RequestHandler, requireAuth);
+  api.use(bindQuarter);
+  api.use("/quarters", quartersRouter);
   api.use("/dashboard", dashboardRouter);
   api.use("/requirements", requirementsRouter);
   api.use("/profiles", profilesRouter);

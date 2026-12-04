@@ -4,6 +4,7 @@ import { prisma } from "../lib/prisma.js";
 import { requirePermission } from "../middleware/auth.js";
 import { availableForSkill, sheetRequirementStatus } from "../services/ask/columns.js";
 import { ACTIVE_RGS_STATUSES } from "../services/matching/service.js";
+import { qProf, qReq } from "../services/quarters/context.js";
 
 export const dashboardRouter = Router();
 
@@ -11,7 +12,7 @@ dashboardRouter.get(
   "/",
   requirePermission("dashboard:read"),
   h(async (_req, res) => {
-    const active = { status: { in: [...ACTIVE_RGS_STATUSES] } };
+    const active = qReq({ status: { in: [...ACTIVE_RGS_STATUSES] } });
     const [reqs, poolByStatus, lastImports, pipeline] = await Promise.all([
       prisma.requirement.findMany({
         where: active,
@@ -22,7 +23,7 @@ dashboardRouter.get(
           skills: { where: { importance: "MANDATORY" }, select: { skill: { select: { name: true } } } },
         },
       }),
-      prisma.profile.groupBy({ by: ["status"], where: { isActive: true }, _count: true }),
+      prisma.profile.groupBy({ by: ["status"], where: qProf({ isActive: true }), _count: true }),
       prisma.importBatch.findMany({ orderBy: { createdAt: "desc" }, take: 5, select: { id: true, kind: true, fileName: true, status: true, inserted: true, updated: true, failed: true, createdAt: true } }),
       prisma.pipelineEntry.groupBy({ by: ["stage"], _count: true }),
     ]);
@@ -43,7 +44,7 @@ dashboardRouter.get(
     const topSkills = [...demand.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([n]) => n);
     const holdings = topSkills.length
       ? await prisma.profileSkill.findMany({
-          where: { profile: { isActive: true, status: { in: ["BENCH", "RELEASING"] } } },
+          where: { profile: qProf({ isActive: true, status: { in: ["BENCH", "RELEASING"] } }) },
           select: { profileId: true, proficiency: true, skill: { select: { name: true } } },
         })
       : [];

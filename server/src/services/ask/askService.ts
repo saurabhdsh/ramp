@@ -11,6 +11,7 @@ import { ACTIVE_RGS_STATUSES, liveMatch, loadPool, matchesForProfile } from "../
 import { asksForRequestor, buildSheetCells, cellMatches, columnValue, greetingReply, headerKey, heldLevel, isBreakupQuestion, matchSkillNames, OPEN_RGS_HEADERS, planColumnQuery, profileSkillPhrases, requestIdFromRecord, rgsFactHeaders, sheetRequirementStatus, skillAsk, wantsAvailableProfiles, type ColumnPlan } from "./columns.js";
 import { understandQuestion, type FreeAsk } from "./understand.js";
 import { bareOpenRgsQuestion, bestAccountName, extractAccountPhrase, matchRgsTokens, parseIntentRules, type Intent } from "./intent.js";
+import { qProf, qReq } from "../quarters/context.js";
 
 export type ProfileCard = {
   profileId: string;
@@ -74,8 +75,8 @@ async function resolveIds(tokens: string[]) {
   if (!tokens.length) return { rgs: [] as string[], emp: [] as string[] };
   const variants = tokens.flatMap((t) => [t, t.toUpperCase(), t.replace(/^rgs[-_]?/i, "")]);
   const [reqs, profs] = await Promise.all([
-    prisma.requirement.findMany({ select: { rgsId: true, raw: true } }),
-    prisma.profile.findMany({ where: { employeeId: { in: variants, mode: "insensitive" } }, select: { employeeId: true } }),
+    prisma.requirement.findMany({ where: qReq(), select: { rgsId: true, raw: true } }),
+    prisma.profile.findMany({ where: qProf({ employeeId: { in: variants, mode: "insensitive" } }), select: { employeeId: true } }),
   ]);
   const pos = (id: string) => {
     const i = tokens.findIndex((t) => t.toLowerCase() === id.toLowerCase() || t.toLowerCase().endsWith(id.toLowerCase()));
@@ -106,6 +107,8 @@ function rgsWhere(intent: Intent) {
     where.NOT = { workMode: { contains: "offshore", mode: "insensitive" } };
   } else if (intent.workMode) where.workMode = { contains: intent.workMode, mode: "insensitive" };
   if (intent.skills.length) where.skills = { some: { skillId: { in: intent.skills }, importance: "MANDATORY" } };
+  const quarterId = qReq().quarterId;
+  if (quarterId) where.AND = [...(where.AND ?? []), { quarterId }];
   return where as Prisma.RequirementWhereInput;
 }
 
@@ -206,7 +209,7 @@ async function applyNamedAccount(question: string, intent: Intent): Promise<Inte
   let account: string | null = null;
   if (phrase) {
     const names = await prisma.requirement.findMany({
-      where: { account: { contains: phrase, mode: "insensitive" } },
+      where: qReq({ account: { contains: phrase, mode: "insensitive" } }),
       distinct: ["account"],
       select: { account: true },
     });
@@ -214,7 +217,7 @@ async function applyNamedAccount(question: string, intent: Intent): Promise<Inte
     account = bestAccountName(phrase, known) ?? bestAccountName(phrase.split(/\s+/)[0] ?? "", known);
   } else {
     const names = await prisma.requirement.findMany({
-      where: { account: { not: null } },
+      where: qReq({ account: { not: null } }),
       distinct: ["account"],
       select: { account: true },
     });
@@ -246,7 +249,7 @@ function pretty(value: string): string {
 
 async function answerSheetQuestion(question: string): Promise<{ answer: string; blocks: AskResponse["blocks"] } | null> {
   const reqs = await prisma.requirement.findMany({
-    where: { status: { in: [...ACTIVE_RGS_STATUSES] } },
+    where: qReq({ status: { in: [...ACTIVE_RGS_STATUSES] } }),
     select: { id: true, raw: true, account: true, workMode: true },
   });
   const records = reqs.map((row) => ({ id: row.id, record: sheetRecord(row.raw, row.account, row.workMode) }));
@@ -381,7 +384,7 @@ async function answerProfilesForSkill(phrases: string[], availableOnly: boolean)
     }
     const ids = catalog.filter((skill) => hits.some((hit) => hit.name === skill.name)).map((skill) => skill.id);
     const holdings = await prisma.profileSkill.findMany({
-      where: { skillId: { in: ids }, profile: { isActive: true } },
+      where: { skillId: { in: ids }, profile: qProf({ isActive: true }) },
       select: {
         proficiency: true,
         skill: { select: { name: true } },
@@ -463,7 +466,7 @@ function requirementMatches(row: { account: string | null; workMode: string | nu
 
 async function answerRequirementAsk(plan: FreeAsk): Promise<{ answer: string; blocks: AskResponse["blocks"] }> {
   const loaded = await prisma.requirement.findMany({
-    where: { status: { in: [...ACTIVE_RGS_STATUSES] } },
+    where: qReq({ status: { in: [...ACTIVE_RGS_STATUSES] } }),
     select: {
       rgsId: true,
       title: true,
@@ -542,7 +545,7 @@ async function answerRequirementAsk(plan: FreeAsk): Promise<{ answer: string; bl
 
 async function answerPeopleBreakup(): Promise<{ answer: string; blocks: AskResponse["blocks"] }> {
   const holdings = await prisma.profileSkill.findMany({
-    where: { profile: { isActive: true } },
+    where: { profile: qProf({ isActive: true }) },
     select: { profileId: true, skill: { select: { name: true } } },
   });
   const bySkill = new Map<string, Set<string>>();
@@ -583,7 +586,7 @@ async function answerRgsFacts(ids: string[], headers: string[]): Promise<{ answe
   const blocks: AskResponse["blocks"] = [];
   const parts: string[] = [];
   for (const rgsId of ids.slice(0, 5)) {
-    const req = await prisma.requirement.findUnique({ where: { rgsId }, select: { rgsId: true, raw: true } });
+    const req = await prisma.requirement.findFirst({ where: qReq({ rgsId }), select: { rgsId: true, raw: true } });
     if (!req) continue;
     const shown = spokenRgs(req.raw, req.rgsId);
     const record = sheetRecord(req.raw, null, null);
@@ -603,7 +606,7 @@ async function answerRequestors(ids: string[]): Promise<{ answer: string; blocks
   const blocks: AskResponse["blocks"] = [];
   const parts: string[] = [];
   for (const rgsId of ids.slice(0, 5)) {
-    const req = await prisma.requirement.findUnique({ where: { rgsId }, select: { rgsId: true, title: true, raw: true } });
+    const req = await prisma.requirement.findFirst({ where: qReq({ rgsId }), select: { rgsId: true, title: true, raw: true } });
     if (!req) continue;
     const shown = spokenRgs(req.raw, req.rgsId);
     const record = sheetRecord(req.raw, null, null);
@@ -629,7 +632,7 @@ async function answerFreeQuestion(question: string): Promise<{ answer: string; b
   const [skillRows, accountRows] = await Promise.all([
     prisma.skill.findMany({ select: { name: true } }),
     prisma.requirement.findMany({
-      where: { status: { in: [...ACTIVE_RGS_STATUSES] }, NOT: { account: null } },
+      where: qReq({ status: { in: [...ACTIVE_RGS_STATUSES] }, NOT: { account: null } }),
       distinct: ["account"],
       select: { account: true },
     }),
@@ -659,7 +662,7 @@ async function answerFreeQuestion(question: string): Promise<{ answer: string; b
     parts.push(spoken.answer);
     blocks.push(...spoken.blocks);
   } else if (plan.people && plan.availableOnly) {
-    const available = await prisma.profile.count({ where: { isActive: true, status: "BENCH" } });
+    const available = await prisma.profile.count({ where: qProf({ isActive: true, status: "BENCH" }) });
     blocks.push({ type: "stats", title: "Available people", items: [{ label: "Available", value: available }] });
     parts.push(`There are ${available} available people in the talent pool. Name a skill if you want them listed.`);
   }
@@ -761,7 +764,7 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
     case "RGS_STATUS": {
       const parts: string[] = [];
       for (const rgsId of intent.rgsIds.slice(0, 5)) {
-        const req = await prisma.requirement.findUnique({ where: { rgsId }, include: { skills: { include: { skill: true } } } });
+        const req = await prisma.requirement.findFirst({ where: qReq({ rgsId }), include: { skills: { include: { skill: true } } } });
         if (!req) continue;
         const shownId = spokenRgs(req.raw, req.rgsId);
         const mandatory = req.skills.filter((s) => s.importance === "MANDATORY").map((s) => s.skill.name);
@@ -802,7 +805,7 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
     case "PROFILE_FIT": {
       const parts: string[] = [];
       for (const emp of intent.employeeIds.slice(0, 3)) {
-        const p = await prisma.profile.findUnique({ where: { employeeId: emp } });
+        const p = await prisma.profile.findFirst({ where: qProf({ employeeId: emp }) });
         if (!p) continue;
         const res = await matchesForProfile(p.id, intent.limit);
         blocks.push({
@@ -853,11 +856,11 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
     case "POOL": {
       if (intent.kind === "POOL") {
         const statusFilter = intent.statuses.length ? intent.statuses : intent.availableOnly ? (["BENCH", "RELEASING"] as const) : undefined;
-        const where = {
+        const where = qProf({
           isActive: true,
           ...(intent.location ? { location: { contains: intent.location, mode: "insensitive" as const } } : {}),
           ...(statusFilter ? { status: { in: [...statusFilter] } } : {}),
-        };
+        });
         const grouped = await prisma.profile.groupBy({ by: ["status"], where, _count: true });
         const c = Object.fromEntries(grouped.map((r) => [r.status, r._count]));
         const total = Object.values(c).reduce((a, b) => a + b, 0);
@@ -903,7 +906,7 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
     }
     case "GAP_RGS": {
       const reqs = await prisma.requirement.findMany({
-        where: { status: { in: [...ACTIVE_RGS_STATUSES] } },
+        where: qReq({ status: { in: [...ACTIVE_RGS_STATUSES] } }),
         include: { skills: { where: { importance: "MANDATORY" }, include: { skill: true } } },
         orderBy: [{ priority: "asc" }, { startDate: "asc" }],
       });
@@ -925,9 +928,9 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
       const items: { label: string; value: number | string }[] = [];
       for (const sid of intent.skills.slice(0, 6)) {
         const ids = [sid, ...index.descendants(sid)];
-        const rows = await prisma.profile.groupBy({ by: ["status"], where: { isActive: true, skills: { some: { skillId: { in: ids } } } }, _count: true });
+        const rows = await prisma.profile.groupBy({ by: ["status"], where: qProf({ isActive: true, skills: { some: { skillId: { in: ids } } } }), _count: true });
         const c = Object.fromEntries(rows.map((r) => [r.status, r._count]));
-        const demand = await prisma.requirementSkill.count({ where: { skillId: sid, importance: "MANDATORY", requirement: { status: { in: [...ACTIVE_RGS_STATUSES] } } } });
+        const demand = await prisma.requirementSkill.count({ where: { skillId: sid, importance: "MANDATORY", requirement: qReq({ status: { in: [...ACTIVE_RGS_STATUSES] } }) } });
         items.push({ label: `${index.name(sid)} — bench`, value: c.BENCH ?? 0 });
         items.push({ label: `${index.name(sid)} — releasing`, value: c.RELEASING ?? 0 });
         items.push({ label: `${index.name(sid)} — open RGS needing it`, value: demand });
@@ -941,14 +944,14 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
     }
     default: {
       const [open, pool, bench, exactRgs] = await Promise.all([
-        prisma.requirement.count({ where: { status: { in: [...ACTIVE_RGS_STATUSES] } } }),
-        prisma.profile.count({ where: { isActive: true } }),
-        prisma.profile.count({ where: { isActive: true, status: "BENCH" } }),
-        prisma.requirement.count({ where: { status: { in: [...ACTIVE_RGS_STATUSES] }, matches: { some: { tier: "EXACT" } } } }),
+        prisma.requirement.count({ where: qReq({ status: { in: [...ACTIVE_RGS_STATUSES] } }) }),
+        prisma.profile.count({ where: qProf({ isActive: true }) }),
+        prisma.profile.count({ where: qProf({ isActive: true, status: "BENCH" }) }),
+        prisma.requirement.count({ where: qReq({ status: { in: [...ACTIVE_RGS_STATUSES] }, matches: { some: { tier: "EXACT" } } }) }),
       ]);
       const [offshore, onsite] = await Promise.all([
-        prisma.requirement.count({ where: { status: { in: [...ACTIVE_RGS_STATUSES] }, workMode: { contains: "offshore", mode: "insensitive" } } }),
-        prisma.requirement.count({ where: { status: { in: [...ACTIVE_RGS_STATUSES] }, workMode: { contains: "onsite", mode: "insensitive" }, NOT: { workMode: { contains: "offshore", mode: "insensitive" } } } }),
+        prisma.requirement.count({ where: qReq({ status: { in: [...ACTIVE_RGS_STATUSES] }, workMode: { contains: "offshore", mode: "insensitive" } }) }),
+        prisma.requirement.count({ where: qReq({ status: { in: [...ACTIVE_RGS_STATUSES] }, workMode: { contains: "onsite", mode: "insensitive" }, NOT: { workMode: { contains: "offshore", mode: "insensitive" } } }) }),
       ]);
       blocks.push({
         type: "stats",
@@ -964,7 +967,7 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
       });
       const bySkill = await prisma.requirementSkill.groupBy({
         by: ["skillId"],
-        where: { importance: "MANDATORY", requirement: { status: { in: [...ACTIVE_RGS_STATUSES] } } },
+        where: { importance: "MANDATORY", requirement: qReq({ status: { in: [...ACTIVE_RGS_STATUSES] } }) },
         _count: { _all: true },
       });
       const skillNames = await prisma.skill.findMany({

@@ -8,6 +8,7 @@ import { badRequest, notFound } from "../lib/errors.js";
 import { validate } from "../middleware/error.js";
 import { requirePermission } from "../middleware/auth.js";
 import { sheetRequirementStatus } from "../services/ask/columns.js";
+import { qReq } from "../services/quarters/context.js";
 import { liveMatch, rematch, invalidatePool } from "../services/matching/service.js";
 import { getSkillIndex, newResolveContext, resolveTokens, invalidateSkillIndex } from "../services/skills/index.js";
 import { aiExplainMatches } from "../services/ai/assist.js";
@@ -31,7 +32,7 @@ requirementsRouter.get(
     const page = Math.max(1, Number(req.query.page ?? 1));
     const pageSize = Math.min(200, Math.max(10, Number(req.query.pageSize ?? 50)));
 
-    const where: Prisma.RequirementWhereInput = {};
+    const where: Prisma.RequirementWhereInput = qReq();
     if (status === "ACTIVE") where.status = { in: ["OPEN", "SOURCING", "PROPOSED"] };
     else if (status !== "ALL") where.status = status as Prisma.EnumRequirementStatusFilter["equals"];
     if (requirementStatus) where.raw = { path: ["Requirement Status"], equals: requirementStatus };
@@ -99,7 +100,7 @@ requirementsRouter.get(
   requirePermission("requirement:read"),
   h(async (req, res) => {
     const r = await prisma.requirement.findFirst({
-      where: { OR: [{ id: req.params.id }, { rgsId: req.params.id }] },
+      where: { ...qReq(), OR: [{ id: req.params.id }, { rgsId: req.params.id }] },
       include: {
         skills: { include: { skill: true }, orderBy: { importance: "asc" } },
         pipeline: { include: { profile: true, owner: { select: { name: true } } }, orderBy: { updatedAt: "desc" } },

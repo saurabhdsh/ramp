@@ -1,9 +1,11 @@
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { LogOut, Search, Sparkles } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CommandPalette, openPalette } from "./CommandPalette";
 import { useAuth, type Role } from "../stores/auth";
-import { Avatar } from "../components/ui";
+import { Avatar, selectClass } from "../components/ui";
+import { api } from "../lib/api";
 
 const ROLE_LABELS: Record<Role, string> = {
   SUPER_ADMIN: "Super Admin",
@@ -43,6 +45,47 @@ const SECTIONS: { title: string; links: Link[] }[] = [
     ],
   },
 ];
+
+type QuarterList = {
+  selectedId: string;
+  quarters: { id: string; label: string; range: string }[];
+};
+
+function QuarterSwitch() {
+  const qc = useQueryClient();
+  const quarters = useQuery({ queryKey: ["quarters"], queryFn: () => api<QuarterList>("/api/quarters") });
+  const [id, setId] = useState(() => sessionStorage.getItem("ramp_quarter") ?? "");
+  useEffect(() => {
+    const data = quarters.data;
+    if (!data) return;
+    const stored = sessionStorage.getItem("ramp_quarter");
+    const known = data.quarters.some((quarter) => quarter.id === stored);
+    const next = known && stored ? stored : data.selectedId;
+    if (stored !== next) sessionStorage.setItem("ramp_quarter", next);
+    setId(next);
+  }, [quarters.data]);
+  if (!quarters.data?.quarters.length) return null;
+  return (
+    <label className="flex items-center gap-2 text-[12px] text-[var(--ink-muted)]">
+      Quarter
+      <select
+        className={selectClass + " w-28"}
+        value={id}
+        onChange={(e) => {
+          sessionStorage.setItem("ramp_quarter", e.target.value);
+          setId(e.target.value);
+          qc.invalidateQueries();
+        }}
+      >
+        {quarters.data.quarters.map((quarter) => (
+          <option key={quarter.id} value={quarter.id}>
+            {quarter.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
 
 export function AppShell() {
   const { user, logout, can } = useAuth();
@@ -113,6 +156,7 @@ export function AppShell() {
         <div className="flex min-w-0 flex-col">
           <header className="sticky top-0 z-30 flex items-center gap-4 border-b border-[var(--line)] bg-white/80 px-8 py-3 backdrop-blur-xl">
             <div className="text-[13px] font-medium text-[var(--ink-muted)]">Resource management operations</div>
+            <QuarterSwitch />
             <div className="flex-1" />
             <form
               className="hidden w-[420px] items-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--bg-muted)] px-3 py-1.5 md:flex"

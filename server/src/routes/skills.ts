@@ -10,6 +10,7 @@ import { requirePermission } from "../middleware/auth.js";
 import { invalidateSkillIndex } from "../services/skills/index.js";
 import { normKey } from "../services/skills/normalizer.js";
 import { peopleBySkill } from "../services/ask/columns.js";
+import { qProf, qReq } from "../services/quarters/context.js";
 import { invalidatePool, rematch, ACTIVE_RGS_STATUSES } from "../services/matching/service.js";
 
 export const skillsRouter = Router();
@@ -38,8 +39,8 @@ skillsRouter.get(
         relatedFrom: { include: { to: { select: { name: true } } } },
         _count: {
           select: {
-            profileSkills: { where: { profile: { isActive: true, status: { in: ["BENCH", "RELEASING"] } } } },
-            requirementSkills: { where: { requirement: { status: { in: [...ACTIVE_RGS_STATUSES] } } } },
+            profileSkills: { where: { profile: qProf({ isActive: true, status: { in: ["BENCH", "RELEASING"] } }) } },
+            requirementSkills: { where: { requirement: qReq({ status: { in: [...ACTIVE_RGS_STATUSES] } }) } },
           },
         },
       },
@@ -68,15 +69,15 @@ skillsRouter.get(
     const [skillRows, demandRows, held, seatRows] = await Promise.all([
       prisma.skill.findMany({ select: { id: true, name: true, category: true, parentId: true } }),
       prisma.requirementSkill.findMany({
-        where: { requirement: { status: { in: [...ACTIVE_RGS_STATUSES] } } },
+        where: { requirement: qReq({ status: { in: [...ACTIVE_RGS_STATUSES] } }) },
         select: { skillId: true, importance: true, requirement: { select: { positions: true, filled: true } } },
       }),
       prisma.profileSkill.findMany({
-        where: { profile: { isActive: true, status: { in: ["BENCH", "RELEASING", "ALLOCATED"] } } },
+        where: { profile: qProf({ isActive: true, status: { in: ["BENCH", "RELEASING", "ALLOCATED"] } }) },
         select: { skillId: true, profileId: true, proficiency: true, skill: { select: { name: true } }, profile: { select: { status: true } } },
       }),
       prisma.requirement.findMany({
-        where: { status: { in: [...ACTIVE_RGS_STATUSES] } },
+        where: qReq({ status: { in: [...ACTIVE_RGS_STATUSES] } }),
         select: { positions: true, filled: true },
       }),
     ]);

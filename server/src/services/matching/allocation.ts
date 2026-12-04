@@ -9,6 +9,7 @@ import { getSkillIndex } from "../skills/index.js";
 import { getMatchConfig } from "../settings/index.js";
 import { assignOnce, type AllocPair } from "./assign.js";
 import { matchRequirement } from "./engine.js";
+import { activeQuarterId } from "../quarters/context.js";
 import { ACTIVE_RGS_STATUSES, loadPool, toRequirementInput } from "./service.js";
 
 export type AllocationPlan = {
@@ -28,9 +29,10 @@ export type AllocationPlan = {
 export async function planAllocation(opts: { minTier?: MatchTier } = {}): Promise<AllocationPlan> {
   const minTier = opts.minTier ?? "PARTIAL";
   const allowed: MatchTier[] = minTier === "EXACT" ? ["EXACT"] : minTier === "STRONG" ? ["EXACT", "STRONG"] : ["EXACT", "STRONG", "PARTIAL"];
-  const [cfg, index, pool] = await Promise.all([getMatchConfig(), getSkillIndex(), loadPool(true)]);
+  const quarterId = activeQuarterId();
+  const [cfg, index, pool] = await Promise.all([getMatchConfig(), getSkillIndex(), loadPool(true, quarterId)]);
   const reqs = await prisma.requirement.findMany({
-    where: { status: { in: [...ACTIVE_RGS_STATUSES] } },
+    where: { status: { in: [...ACTIVE_RGS_STATUSES] }, ...(quarterId ? { quarterId } : {}) },
     include: { skills: true, pipeline: { where: { stage: "SELECTED" } } },
     orderBy: [{ priority: "asc" }, { startDate: "asc" }],
   });

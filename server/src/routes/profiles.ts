@@ -9,6 +9,7 @@ import { validate } from "../middleware/error.js";
 import { requirePermission } from "../middleware/auth.js";
 import { invalidatePool, matchesForProfile, rematch } from "../services/matching/service.js";
 import { getSkillIndex } from "../services/skills/index.js";
+import { qProf } from "../services/quarters/context.js";
 
 export const profilesRouter = Router();
 
@@ -22,7 +23,7 @@ profilesRouter.get(
     const location = req.query.location ? String(req.query.location) : undefined;
     const page = Math.max(1, Number(req.query.page ?? 1));
     const pageSize = Math.min(200, Math.max(10, Number(req.query.pageSize ?? 50)));
-    const where: Prisma.ProfileWhereInput = { isActive: req.query.inactive === "true" ? undefined : true };
+    const where: Prisma.ProfileWhereInput = qProf({ isActive: req.query.inactive === "true" ? undefined : true });
     if (status) where.status = status as Prisma.EnumAvailabilityStatusFilter["equals"];
     if (location) where.location = { contains: location, mode: "insensitive" };
     if (skill) {
@@ -81,7 +82,7 @@ profilesRouter.get(
   requirePermission("profile:read"),
   h(async (req, res) => {
     const p = await prisma.profile.findFirst({
-      where: { OR: [{ id: req.params.id }, { employeeId: req.params.id }] },
+      where: { ...qProf(), OR: [{ id: req.params.id }, { employeeId: req.params.id }] },
       include: {
         skills: { include: { skill: true }, orderBy: [{ isPrimary: "desc" }, { proficiency: "desc" }] },
         pipeline: { include: { requirement: { select: { id: true, rgsId: true, title: true, status: true } } }, orderBy: { updatedAt: "desc" } },

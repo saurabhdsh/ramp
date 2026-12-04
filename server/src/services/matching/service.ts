@@ -4,6 +4,7 @@ import { logger } from "../../lib/logger.js";
 import { env } from "../../config/env.js";
 import { getSkillIndex } from "../skills/index.js";
 import { getMatchConfig } from "../settings/index.js";
+import { activeQuarterId } from "../quarters/context.js";
 import {
   countryForStaffing,
   matchProfile,
@@ -17,17 +18,19 @@ import {
 
 export const ACTIVE_RGS_STATUSES = ["OPEN", "SOURCING", "PROPOSED"] as const;
 
-let poolCache: { at: number; profiles: ProfileInput[] } | null = null;
+const poolCache = new Map<string, { at: number; profiles: ProfileInput[] }>();
 const POOL_TTL_MS = 60_000;
 
 export function invalidatePool() {
-  poolCache = null;
+  poolCache.clear();
 }
 
-export async function loadPool(force = false): Promise<ProfileInput[]> {
-  if (!force && poolCache && Date.now() - poolCache.at < POOL_TTL_MS) return poolCache.profiles;
+export async function loadPool(force = false, quarterId = activeQuarterId()): Promise<ProfileInput[]> {
+  const key = quarterId ?? "";
+  const cached = poolCache.get(key);
+  if (!force && cached && Date.now() - cached.at < POOL_TTL_MS) return cached.profiles;
   const rows = await prisma.profile.findMany({
-    where: { isActive: true },
+    where: { isActive: true, ...(quarterId ? { quarterId } : {}) },
     include: {
       skills: true,
       pipeline: {
@@ -54,7 +57,7 @@ export async function loadPool(force = false): Promise<ProfileInput[]> {
       .filter((e) => e.requirement.status !== "CANCELLED" && e.requirement.status !== "FULFILLED")
       .map((e) => ({ requirementId: e.requirementId, rgsId: e.requirement.rgsId, stage: e.stage })),
   }));
-  poolCache = { at: Date.now(), profiles };
+  poolCache.set(key, { at: Date.now(), profiles });
   return profiles;
 }
 
@@ -89,7 +92,7 @@ export async function liveMatch(requirementId: string, overrides: Partial<MatchC
   if (!req) return null;
   const base = await getMatchConfig();
   const cfg: MatchConfig = { ...base, ...overrides, weights: { ...base.weights, ...(overrides.weights ?? {}) } };
-  const [pool, index] = await Promise.all([loadPool(), getSkillIndex()]);
+  const [pool, index] = await Promise.all([loadPool(false, req.quarterId), getSkillIndex()]);
   const all = matchRequirement(toRequirementInput(req), pool, index, cfg, FULL_POOL);
   const counts = tally(all);
   return {
@@ -103,12 +106,15 @@ export async function liveMatch(requirementId: string, overrides: Partial<MatchC
 }
 
 /** Recompute and persist the top-N for active requirements. Called after every import. */
-export async function rematch(requirementIds?: string[]) {
+export async function rematch(requirementIds?: string[], quarterId = activeQuarterId()) {
   const t0 = Date.now();
   const cfg = await getMatchConfig();
-  const [pool, index] = await Promise.all([loadPool(true), getSkillIndex(true)]);
+  const [pool, index] = await Promise.all([loadPool(true, quarterId), getSkillIndex(true)]);
   const reqs = await prisma.requirement.findMany({
-    where: requirementIds?.length ? { id: { in: requirementIds } } : { status: { in: [...ACTIVE_RGS_STATUSES] } },
+    where: {
+      ...(requirementIds?.length ? { id: { in: requirementIds } } : { status: { in: [...ACTIVE_RGS_STATUSES] } }),
+      ...(quarterId ? { quarterId } : {}),
+    },
     include: { skills: true },
   });
   let written = 0;
@@ -146,11 +152,12 @@ export async function rematch(requirementIds?: string[]) {
 
 /** Reverse match: which active RGS does this profile fit best? */
 export async function matchesForProfile(profileId: string, limit = 10) {
-  const [pool, index, cfg] = await Promise.all([loadPool(), getSkillIndex(), getMatchConfig()]);
+  const owner = await prisma.profile.findUnique({ where: { id: profileId }, select: { quarterId: true } });
+  const [pool, index, cfg] = await Promise.all([loadPool(false, owner?.quarterId ?? null), getSkillIndex(), getMatchConfig()]);
   const profile = pool.find((p) => p.id === profileId);
   if (!profile) return [];
   const reqs = await prisma.requirement.findMany({
-    where: { status: { in: [...ACTIVE_RGS_STATUSES] } },
+    where: { status: { in: [...ACTIVE_RGS_STATUSES] }, ...(owner?.quarterId ? { quarterId: owner.quarterId } : {}) },
     include: { skills: true },
   });
   const results: { requirement: (typeof reqs)[number]; outcome: MatchOutcome }[] = [];

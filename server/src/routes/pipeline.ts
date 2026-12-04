@@ -7,6 +7,7 @@ import { conflict, notFound } from "../lib/errors.js";
 import { validate } from "../middleware/error.js";
 import { requirePermission } from "../middleware/auth.js";
 import { sheetRequirementStatus } from "../services/ask/columns.js";
+import { qProf, qReq } from "../services/quarters/context.js";
 import { invalidatePool } from "../services/matching/service.js";
 
 export const pipelineRouter = Router();
@@ -21,7 +22,7 @@ pipelineRouter.get(
   h(async (_req, res) => {
     const [reqs, stages, mappable] = await Promise.all([
       prisma.requirement.findMany({
-        where: { status: { in: [...ACTIVE_RGS] } },
+        where: qReq({ status: { in: [...ACTIVE_RGS] } }),
         select: {
           id: true,
           rgsId: true,
@@ -54,8 +55,8 @@ pipelineRouter.get(
       prisma.matchResult.findMany({
         where: {
           tier: { in: ["EXACT", "STRONG"] },
-          requirement: { status: { in: [...ACTIVE_RGS] } },
-          profile: { isActive: true, status: { in: ["BENCH", "RELEASING", "ALLOCATED"] } },
+          requirement: qReq({ status: { in: [...ACTIVE_RGS] } }),
+          profile: qProf({ isActive: true, status: { in: ["BENCH", "RELEASING", "ALLOCATED"] } }),
         },
         select: { profileId: true },
         distinct: ["profileId"],
@@ -123,7 +124,11 @@ pipelineRouter.get(
   "/",
   requirePermission("requirement:read"),
   h(async (req, res) => {
-    const where = req.query.requirementId ? { requirementId: String(req.query.requirementId) } : {};
+    const quarterId = qReq().quarterId;
+    const where = {
+      ...(req.query.requirementId ? { requirementId: String(req.query.requirementId) } : {}),
+      ...(quarterId ? { requirement: { quarterId } } : {}),
+    };
     const rows = await prisma.pipelineEntry.findMany({
       where,
       include: {
