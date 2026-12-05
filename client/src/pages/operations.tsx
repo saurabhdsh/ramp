@@ -7,7 +7,7 @@ import { api, commitImportWithProgress, downloadFile, type ImportStreamProgress 
 import { useAuth } from "../stores/auth";
 import type { Tier } from "../lib/types";
 import {
-  Button, Card, EmptyState, ErrorState, MetricCard, PageHeader, PriorityBadge, ScoreBar, Skeleton, TierBadge, Toggle, inputClass, selectClass, td, th,
+  Button, Card, EmptyState, ErrorState, MetricCard, PageHeader, PageLoading, PriorityBadge, ScoreBar, Skeleton, TierBadge, Toggle, inputClass, selectClass, td, th,
 } from "../components/ui";
 
 /* ── Allocation planner ───────────────────────────────────────────── */
@@ -171,7 +171,7 @@ type Insights = {
 export function InsightsPage() {
   const [qtext, setQtext] = useState("");
   const q = useQuery({ queryKey: ["insights"], queryFn: () => api<Insights>("/api/skills/insights") });
-  if (q.isLoading) return <Skeleton className="h-96" />;
+  if (q.isPending && !q.data) return <PageLoading label="Loading skill demand & supply…" />;
   if (q.error) return <ErrorState error={q.error} />;
   const d = q.data!;
   const demanded = d.rows.filter((r) => r.demand > 0);

@@ -7,7 +7,7 @@ import type { MatchItem, Stage, Tier } from "../lib/types";
 import { useAuth } from "../stores/auth";
 import {
   AvailabilityBadge, Avatar, Button, Card, EmptyState, ErrorState, MetricCard, PageHeader, Pager, PriorityBadge, REQUIREMENT_STATUS_LABEL, RgsStatusBadge, ScoreBar,
-  Skeleton, SkillChip, StageBadge, TierBadge, Toggle, fmtDate, inputClass, selectClass, td, th,
+  PageLoading, Skeleton, SkillChip, StageBadge, TierBadge, Toggle, fmtDate, inputClass, selectClass, td, th,
 } from "../components/ui";
 
 /* ── List ─────────────────────────────────────────────────────────── */
@@ -104,9 +104,9 @@ export function RequirementsPage() {
         </select>
       </div>
 
-      {list.isLoading ? (
-        <Skeleton className="h-96" />
-      ) : list.error ? (
+      {list.isPending && !list.data ? (
+        <PageLoading label="Loading requirements…" />
+      ) : list.error && !list.data ? (
         <ErrorState error={list.error} />
       ) : !list.data!.items.length ? (
         <EmptyState title="No RGS here" body="Import an RGS sheet, or loosen the filters." action={<Link to="/imports"><Button>Import</Button></Link>} />
@@ -445,7 +445,7 @@ export function RequirementDetailPage() {
   const items = useMemo(() => (matches.data?.items ?? []).filter((m) => tierFilter === "ALL" || m.tier === tierFilter), [matches.data, tierFilter]);
   const rationale = useMemo(() => new Map((explain.data?.items ?? []).map((i) => [i.employeeId, i.rationale])), [explain.data]);
 
-  if (rgs.isLoading) return <Skeleton className="h-96" />;
+  if (rgs.isPending && !rgs.data) return <PageLoading label="Loading requirement…" />;
   if (rgs.error) return <ErrorState error={rgs.error} />;
   const r = rgs.data!;
   const mandatory = r.skills.filter((s) => s.importance === "MANDATORY");

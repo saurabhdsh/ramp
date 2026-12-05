@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api } from "../lib/api";
-import { Card, ErrorState, MetricCard, PageHeader, PriorityBadge, Skeleton, fmtDate, Button } from "../components/ui";
+import { Card, ErrorState, MetricCard, PageHeader, PageLoading, PriorityBadge, fmtDate, Button } from "../components/ui";
 
 type Dash = {
   metrics: {
@@ -35,8 +35,8 @@ const FULFIL_LABEL: Record<string, string> = { EXACT: "Exact profiles available"
 
 export function DashboardPage() {
   const q = useQuery({ queryKey: ["dashboard"], queryFn: () => api<Dash>("/api/dashboard") });
-  if (q.isLoading) return <Skeleton className="h-96" />;
-  if (q.error) return <ErrorState error={q.error} />;
+  if (q.isPending && !q.data) return <PageLoading label="Loading command center…" />;
+  if (q.error && !q.data) return <ErrorState error={q.error} />;
   const d = q.data!;
   const totalF = d.fulfillment.reduce((a, b) => a + b.count, 0) || 1;
   const m = d.metrics;

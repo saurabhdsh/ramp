@@ -80,6 +80,17 @@ export function ErrorState({ error }: { error: unknown }) {
   return <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-[13px] text-red-700">{msg}</div>;
 }
 
+export function PageLoading({ label = "Loading…" }: { label?: string }) {
+  return (
+    <div className="space-y-4" aria-busy="true" aria-live="polite">
+      <div className="text-[12px] text-[var(--ink-muted)]">{label}</div>
+      <div className="h-3 w-40 animate-pulse rounded bg-[var(--bg-muted)]" />
+      <div className="h-40 animate-pulse rounded-2xl bg-[var(--bg-muted)]" />
+      <div className="h-64 animate-pulse rounded-2xl bg-[var(--bg-muted)]" />
+    </div>
+  );
+}
+
 export function Skeleton({ className }: { className?: string }) {
   return <div className={clsx("animate-pulse rounded-xl bg-[var(--bg-muted)]", className)} />;
 }

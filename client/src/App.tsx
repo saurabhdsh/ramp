@@ -12,7 +12,17 @@ import { AuditPage, SettingsPage, TaxonomyPage, UsersPage } from "./pages/admin"
 
 function Gate({ children, perm }: { children: React.ReactNode; perm?: string }) {
   const { user, booted, can } = useAuth();
-  if (!booted) return <div className="grid min-h-screen place-items-center text-sm text-[var(--ink-muted)]">Restoring session…</div>;
+  // Cached sessions boot instantly; only first-ever visits without a cache see this briefly.
+  if (!booted) {
+    return (
+      <div className="grid min-h-screen place-items-center bg-[var(--bg)] text-sm text-[var(--ink-muted)]">
+        <div className="text-center">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--ink-faint)]">RAMP</div>
+          <div className="mt-2">Signing you in…</div>
+        </div>
+      </div>
+    );
+  }
   if (!user) return <Navigate to="/login" replace />;
   if (perm && !can(perm)) return <Navigate to="/dashboard" replace />;
   return <>{children}</>;
@@ -21,7 +31,7 @@ function Gate({ children, perm }: { children: React.ReactNode; perm?: string }) 
 export default function App() {
   const hydrate = useAuth((s) => s.hydrate);
   useEffect(() => {
-    hydrate();
+    void hydrate();
   }, [hydrate]);
 
   return (

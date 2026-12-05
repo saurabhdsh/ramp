@@ -5,7 +5,7 @@ import { api, qs } from "../lib/api";
 import type { Availability, Stage, Tier } from "../lib/types";
 import { useAuth } from "../stores/auth";
 import {
-  AvailabilityBadge, Avatar, Button, Card, EmptyState, ErrorState, MetricCard, PageHeader, Pager, PriorityBadge, ScoreBar, Skeleton,
+  AvailabilityBadge, Avatar, Button, Card, EmptyState, ErrorState, MetricCard, PageHeader, PageLoading, Pager, PriorityBadge, ScoreBar, Skeleton,
   SkillChip, StageBadge, TierBadge, fmtDate, inputClass, selectClass, td, th,
 } from "../components/ui";
 
@@ -73,9 +73,9 @@ export function ProfilesPage() {
         <Button variant="ghost">Apply</Button>
       </form>
 
-      {list.isLoading ? (
-        <Skeleton className="h-96" />
-      ) : list.error ? (
+      {list.isPending && !list.data ? (
+        <PageLoading label="Loading talent pool…" />
+      ) : list.error && !list.data ? (
         <ErrorState error={list.error} />
       ) : !list.data!.items.length ? (
         <EmptyState title="No profiles" body="Import a talent pool sheet, or loosen the filters." />
@@ -175,7 +175,7 @@ export function ProfileDetailPage() {
       qc.invalidateQueries({ queryKey: ["pipeline"] });
     },
   });
-  if (p.isLoading) return <Skeleton className="h-96" />;
+  if (p.isPending && !p.data) return <PageLoading label="Loading profile…" />;
   if (p.error) return <ErrorState error={p.error} />;
   const d = p.data!;
   const inPipeline = new Set(d.pipeline.map((x) => x.requirement.id));
@@ -397,7 +397,7 @@ export function PipelinePage() {
     return Object.fromEntries(Object.entries(src).map(([label, cards]) => [label, cards.filter(hit)]));
   }, [board.data, needle]);
 
-  if (board.isLoading || people.isLoading) return <Skeleton className="h-96" />;
+  if ((board.isPending && !board.data) || (people.isPending && !people.data)) return <PageLoading label="Loading pipeline…" />;
   if (board.error) return <ErrorState error={board.error} />;
   if (people.error) return <ErrorState error={people.error} />;
   const counts = board.data!.counts;

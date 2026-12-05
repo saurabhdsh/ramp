@@ -87,10 +87,47 @@ function QuarterSwitch() {
   );
 }
 
+function prefetchRoute(qc: ReturnType<typeof useQueryClient>, to: string) {
+  if (to === "/dashboard") {
+    void qc.prefetchQuery({ queryKey: ["dashboard"], queryFn: () => api("/api/dashboard") });
+  } else if (to === "/requirements") {
+    void qc.prefetchQuery({
+      queryKey: ["requirements", "ACTIVE", "", "", "", 1, null],
+      queryFn: () => api("/api/requirements?status=ACTIVE&page=1"),
+    });
+  } else if (to === "/profiles") {
+    void qc.prefetchQuery({
+      queryKey: ["profiles", ""],
+      queryFn: () => api("/api/profiles?page=1"),
+    });
+  } else if (to === "/insights") {
+    void qc.prefetchQuery({ queryKey: ["insights"], queryFn: () => api("/api/skills/insights") });
+  } else if (to === "/imports") {
+    void qc.prefetchQuery({ queryKey: ["imports"], queryFn: () => api("/api/imports") });
+    void qc.prefetchQuery({ queryKey: ["quarters"], queryFn: () => api("/api/quarters") });
+  } else if (to === "/ask") {
+    void qc.prefetchQuery({ queryKey: ["ask-history"], queryFn: () => api("/api/ask/history") });
+    void qc.prefetchQuery({ queryKey: ["ask-mode"], queryFn: () => api("/api/ask/mode") });
+  } else if (to === "/pipeline") {
+    void qc.prefetchQuery({ queryKey: ["pipeline", "board"], queryFn: () => api("/api/pipeline/board") });
+    void qc.prefetchQuery({ queryKey: ["pipeline", "people"], queryFn: () => api("/api/pipeline") });
+  }
+}
+
 export function AppShell() {
   const { user, logout, can } = useAuth();
   const nav = useNavigate();
+  const qc = useQueryClient();
   const [q, setQ] = useState("");
+
+  useEffect(() => {
+    if (!user) return;
+    // Warm the most-used screens so nav does not sit on an empty main pane.
+    prefetchRoute(qc, "/dashboard");
+    prefetchRoute(qc, "/requirements");
+    prefetchRoute(qc, "/profiles");
+  }, [user, qc]);
+
   if (!user) return null;
   const username = user.email.replace("@ramp.local", "");
 
@@ -116,6 +153,8 @@ export function AppShell() {
                       <NavLink
                         key={l.to}
                         to={l.to}
+                        onMouseEnter={() => prefetchRoute(qc, l.to)}
+                        onFocus={() => prefetchRoute(qc, l.to)}
                         className={({ isActive }) =>
                           `rounded-lg px-3 py-2 text-[13px] font-medium transition-colors ${
                             isActive ? "bg-white text-[var(--ink)] shadow-[var(--shadow-sm)]" : "text-[var(--ink-muted)] hover:bg-white/60 hover:text-[var(--ink)]"
