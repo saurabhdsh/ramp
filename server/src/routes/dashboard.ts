@@ -13,7 +13,7 @@ dashboardRouter.get(
   requirePermission("dashboard:read"),
   h(async (_req, res) => {
     const active = qReq({ status: { in: [...ACTIVE_RGS_STATUSES] } });
-    const [reqs, poolByStatus, lastImports, pipeline] = await Promise.all([
+    const [reqs, poolByStatus, lastImports, pipeline, lastMatch, onHoldCount] = await Promise.all([
       prisma.requirement.findMany({
         where: active,
         select: {
@@ -26,6 +26,12 @@ dashboardRouter.get(
       prisma.profile.groupBy({ by: ["status"], where: qProf({ isActive: true }), _count: true }),
       prisma.importBatch.findMany({ orderBy: { createdAt: "desc" }, take: 5, select: { id: true, kind: true, fileName: true, status: true, inserted: true, updated: true, failed: true, createdAt: true } }),
       prisma.pipelineEntry.groupBy({ by: ["stage"], _count: true }),
+      prisma.matchResult.findFirst({
+        where: { requirement: qReq({}) },
+        orderBy: { computedAt: "desc" },
+        select: { computedAt: true },
+      }),
+      prisma.requirement.count({ where: qReq({ status: "ON_HOLD" }) }),
     ]);
 
     // One open RGS row is one requirement. Do not add Opportunity Remaining Headcount.
@@ -115,6 +121,16 @@ dashboardRouter.get(
       aging,
       pipeline: pipeline.map((p) => ({ stage: p.stage, count: p._count })),
       lastImports,
+      matching: {
+        requirements: openReqs.length,
+        people: Object.values(statusCount).reduce((a, b) => a + b, 0),
+        exact: fulfil.EXACT,
+        strong: fulfil.STRONG,
+        partial: fulfil.PARTIAL,
+        none: fulfil.NONE,
+        excludedLockedOrHold: Math.max(0, reqs.length - openReqs.length) + onHoldCount,
+        lastMatchedAt: lastMatch?.computedAt ?? null,
+      },
     });
   }),
 );

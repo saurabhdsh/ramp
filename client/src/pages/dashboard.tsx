@@ -18,6 +18,16 @@ type Dash = {
   aging: { bucket: string; count: number }[];
   pipeline: { stage: string; count: number }[];
   lastImports: { id: string; kind: string; fileName: string; status: string; inserted: number; updated: number; failed: number; createdAt: string }[];
+  matching?: {
+    requirements: number;
+    people: number;
+    exact: number;
+    strong: number;
+    partial: number;
+    none: number;
+    excludedLockedOrHold: number;
+    lastMatchedAt: string | null;
+  };
 };
 
 const FULFIL_COLORS: Record<string, string> = { EXACT: "var(--exact)", STRONG: "var(--strong)", PARTIAL: "var(--partial)", NONE: "#d1d1d6" };
@@ -74,6 +84,59 @@ export function DashboardPage() {
           <MetricCard label="Not deployable" value={m.notDeployable} hint="Notice or not deployable" tone={m.notDeployable ? "warn" : undefined} />
         </div>
       </section>
+
+      {d.matching && (
+        <Card title="Matching details">
+          <p className="text-[13px] text-[var(--ink-muted)]">
+            Matching{" "}
+            <span className="font-semibold text-[var(--ink)] tabular">{d.matching.requirements.toLocaleString()}</span>{" "}
+            open requirements against{" "}
+            <span className="font-semibold text-[var(--ink)] tabular">{d.matching.people.toLocaleString()}</span>{" "}
+            people in the talent pool.
+          </p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              ["Exact fit", d.matching.exact, "good" as const],
+              ["Strong fit", d.matching.strong, undefined],
+              ["Partial fit", d.matching.partial, "warn" as const],
+              ["No fit", d.matching.none, d.matching.none ? ("bad" as const) : undefined],
+            ].map(([label, count, tone]) => (
+              <div key={String(label)} className="rounded-xl bg-[var(--bg-raised)] px-4 py-3">
+                <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--ink-muted)]">{label}</div>
+                <div
+                  className={
+                    tone === "good"
+                      ? "tabular mt-1 text-2xl font-semibold text-[var(--exact)]"
+                      : tone === "warn"
+                        ? "tabular mt-1 text-2xl font-semibold text-[var(--partial)]"
+                        : tone === "bad"
+                          ? "tabular mt-1 text-2xl font-semibold text-red-600"
+                          : "tabular mt-1 text-2xl font-semibold text-[var(--ink)]"
+                  }
+                >
+                  {Number(count).toLocaleString()}
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-[var(--ink-faint)]">
+            {d.matching.excludedLockedOrHold > 0 && (
+              <span>{d.matching.excludedLockedOrHold.toLocaleString()} locked / on-hold requirements are not rematched</span>
+            )}
+            <span>
+              Last matched{" "}
+              {d.matching.lastMatchedAt
+                ? new Date(d.matching.lastMatchedAt).toLocaleString(undefined, {
+                    day: "2-digit",
+                    month: "short",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })
+                : "—"}
+            </span>
+          </div>
+        </Card>
+      )}
 
       <div className="grid gap-6 xl:grid-cols-[1.1fr_1fr]">
         <Card title="Open RGS the talent pool can fill">
