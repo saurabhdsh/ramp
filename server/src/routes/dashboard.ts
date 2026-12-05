@@ -1,69 +1,157 @@
 import { Router } from "express";
+import { Prisma } from "../generated/prisma/client.js";
 import { h } from "../lib/http.js";
 import { prisma } from "../lib/prisma.js";
 import { requirePermission } from "../middleware/auth.js";
-import { availableForSkill, sheetRequirementStatus } from "../services/ask/columns.js";
 import { ACTIVE_RGS_STATUSES } from "../services/matching/service.js";
-import { qProf, qReq } from "../services/quarters/context.js";
+import { activeQuarterId, qProf, qReq } from "../services/quarters/context.js";
 
 export const dashboardRouter = Router();
+
+/** Short TTL so Command center reopens instantly after the first load. */
+const dashCache = new Map<string, { at: number; payload: unknown }>();
+const DASH_TTL_MS = 20_000;
+
+type LeanReq = {
+  id: string;
+  rgsId: string;
+  title: string;
+  account: string | null;
+  priority: string;
+  startDate: Date | null;
+  createdAt: Date;
+  status: string;
+  workMode: string | null;
+  poolExact: number;
+  poolStrong: number;
+  poolPartial: number;
+  sheetStatus: string;
+  bestScore: number | null;
+};
+
+function statusLabel(stored: string, sheet: string): string {
+  if (sheet) return sheet;
+  const known: Record<string, string> = {
+    OPEN: "Open",
+    SOURCING: "In Progress",
+    PROPOSED: "Proposed",
+    ON_HOLD: "On Hold",
+    FULFILLED: "Fulfilled",
+    CANCELLED: "Cancelled",
+  };
+  return known[stored] ?? (stored || "Open");
+}
 
 dashboardRouter.get(
   "/",
   requirePermission("dashboard:read"),
   h(async (_req, res) => {
-    const active = qReq({ status: { in: [...ACTIVE_RGS_STATUSES] } });
-    const [reqs, poolByStatus, lastImports, pipeline, lastMatch, onHoldCount] = await Promise.all([
-      prisma.requirement.findMany({
-        where: active,
-        select: {
-          id: true, rgsId: true, title: true, account: true, priority: true, positions: true, filled: true, startDate: true, createdAt: true, status: true, workMode: true, raw: true,
-          poolExact: true, poolStrong: true, poolPartial: true,
-          matches: { select: { score: true }, orderBy: { rank: "asc" }, take: 1 },
-          skills: { where: { importance: "MANDATORY" }, select: { skill: { select: { name: true } } } },
-        },
-      }),
+    const quarterId = activeQuarterId();
+    const cacheKey = quarterId || "all";
+    const cached = dashCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < DASH_TTL_MS) {
+      res.json(cached.payload);
+      return;
+    }
+
+    const activeStatuses = [...ACTIVE_RGS_STATUSES];
+    const activeWhere = qReq({ status: { in: activeStatuses } });
+
+    const [poolByStatus, lastMatch, onHoldCount, reqs, skillDemand] = await Promise.all([
       prisma.profile.groupBy({ by: ["status"], where: qProf({ isActive: true }), _count: true }),
-      prisma.importBatch.findMany({ orderBy: { createdAt: "desc" }, take: 5, select: { id: true, kind: true, fileName: true, status: true, inserted: true, updated: true, failed: true, createdAt: true } }),
-      prisma.pipelineEntry.groupBy({ by: ["stage"], _count: true }),
       prisma.matchResult.findFirst({
         where: { requirement: qReq({}) },
         orderBy: { computedAt: "desc" },
         select: { computedAt: true },
       }),
       prisma.requirement.count({ where: qReq({ status: "ON_HOLD" }) }),
+      // Lean rows only — never pull full Open RGS `raw` JSON (that alone dominated latency).
+      prisma.$queryRaw<LeanReq[]>`
+        SELECT
+          r.id,
+          r."rgsId",
+          r.title,
+          r.account,
+          r.priority::text AS priority,
+          r."startDate",
+          r."createdAt",
+          r.status::text AS status,
+          r."workMode",
+          r."poolExact",
+          r."poolStrong",
+          r."poolPartial",
+          COALESCE(r.raw->>'Requirement Status', '') AS "sheetStatus",
+          (
+            SELECT m.score
+            FROM "MatchResult" m
+            WHERE m."requirementId" = r.id
+            ORDER BY m.rank ASC
+            LIMIT 1
+          ) AS "bestScore"
+        FROM "Requirement" r
+        WHERE r.status::text IN (${Prisma.join(activeStatuses)})
+          ${quarterId ? Prisma.sql`AND r."quarterId" = ${quarterId}` : Prisma.empty}
+      `,
+      prisma.requirementSkill.groupBy({
+        by: ["skillId"],
+        where: { importance: "MANDATORY", requirement: activeWhere },
+        _count: { _all: true },
+        orderBy: { _count: { skillId: "desc" } },
+        take: 12,
+      }),
     ]);
 
-    // One open RGS row is one requirement. Do not add Opportunity Remaining Headcount.
-    const openReqs = reqs.filter((r) => !/lock/i.test(sheetRequirementStatus(r.raw, r.status)));
-    const coverage = openReqs.map((r) => {
-      const exact = r.poolExact;
-      const strong = r.poolStrong;
-      const partial = r.poolPartial;
-      return { ...r, exact, strong, open: 1, best: r.matches[0]?.score ?? 0, fulfillable: exact >= 1 ? "EXACT" : strong >= 1 ? "STRONG" : partial > 0 ? "PARTIAL" : "NONE" };
-    });
-    const fulfil = { EXACT: 0, STRONG: 0, PARTIAL: 0, NONE: 0 } as Record<string, number>;
-    coverage.forEach((c) => (fulfil[c.fulfillable] += 1));
+    const openReqs = reqs.filter((r) => !/lock/i.test(r.sheetStatus || ""));
+    const lockedInActive = Math.max(0, reqs.length - openReqs.length);
 
-    // demand vs supply by mandatory skill
-    const demand = new Map<string, number>();
-    openReqs.forEach((r) => r.skills.forEach((s) => demand.set(s.skill.name, (demand.get(s.skill.name) ?? 0) + 1)));
-    const topSkills = [...demand.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([n]) => n);
-    const holdings = topSkills.length
-      ? await prisma.profileSkill.findMany({
-          where: { profile: qProf({ isActive: true, status: { in: ["BENCH", "RELEASING"] } }) },
-          select: { profileId: true, proficiency: true, skill: { select: { name: true } } },
-        })
-      : [];
-    const people = holdings.map((row) => ({ profileId: row.profileId, skillName: row.skill.name, proficiency: row.proficiency }));
-    const skillGap = topSkills.map((name) => ({ skill: name, demand: demand.get(name) ?? 0, supply: availableForSkill(name, people) }));
+    const fulfil = { EXACT: 0, STRONG: 0, PARTIAL: 0, NONE: 0 } as Record<string, number>;
+    const coverage = openReqs.map((r) => {
+      const fulfillable =
+        r.poolExact >= 1 ? "EXACT" : r.poolStrong >= 1 ? "STRONG" : r.poolPartial > 0 ? "PARTIAL" : "NONE";
+      fulfil[fulfillable] += 1;
+      return {
+        id: r.id,
+        rgsId: r.rgsId,
+        title: r.title,
+        account: r.account,
+        priority: r.priority,
+        open: 1,
+        best: r.bestScore ?? 0,
+        fulfillable,
+        startDate: r.startDate,
+      };
+    });
+
+    const topSkillIds = skillDemand.map((s) => s.skillId);
+    const [skillRows, skillSupply] = topSkillIds.length
+      ? await Promise.all([
+          prisma.skill.findMany({ where: { id: { in: topSkillIds } }, select: { id: true, name: true } }),
+          prisma.profileSkill.groupBy({
+            by: ["skillId"],
+            where: {
+              skillId: { in: topSkillIds },
+              profile: qProf({ isActive: true, status: { in: ["BENCH", "RELEASING"] } }),
+            },
+            _count: { _all: true },
+          }),
+        ])
+      : [[], []];
+
+    const skillName = new Map(skillRows.map((s) => [s.id, s.name]));
+    const supplyBySkill = new Map(skillSupply.map((s) => [s.skillId, s._count._all]));
+    const demandBySkill = new Map(skillDemand.map((s) => [s.skillId, s._count._all]));
+    const skillGap = topSkillIds.map((id) => ({
+      skill: skillName.get(id) ?? id,
+      demand: demandBySkill.get(id) ?? 0,
+      supply: supplyBySkill.get(id) ?? 0,
+    }));
 
     const statusCount = Object.fromEntries(poolByStatus.map((p) => [p.status, p._count]));
     const requirementStatusCounts = new Map<string, number>();
     const sheet = { open: 0, inProgress: 0, proposed: 0, offshore: 0, onsite: 0 };
     for (const r of reqs) {
-      const requirementStatus = sheetRequirementStatus(r.raw, r.status);
-      requirementStatusCounts.set(requirementStatus, (requirementStatusCounts.get(requirementStatus) ?? 0) + 1);
+      const label = statusLabel(r.status, r.sheetStatus);
+      requirementStatusCounts.set(label, (requirementStatusCounts.get(label) ?? 0) + 1);
     }
     for (const r of openReqs) {
       if (r.status === "OPEN") sheet.open += 1;
@@ -73,15 +161,18 @@ dashboardRouter.get(
       if (/\bonsite\b/.test(mode) && !/offshore/.test(mode)) sheet.onsite += 1;
       else if (/offshore/.test(mode)) sheet.offshore += 1;
     }
+
     const available = statusCount.BENCH ?? 0;
     const releasing = statusCount.RELEASING ?? 0;
     const allocated = statusCount.ALLOCATED ?? 0;
     const notDeployable = (statusCount.NOTICE ?? 0) + (statusCount.UNAVAILABLE ?? 0);
+    const pool = Object.values(statusCount).reduce((a, b) => a + b, 0);
+
     const atRisk = coverage
       .filter((c) => c.fulfillable === "NONE" || c.fulfillable === "PARTIAL")
       .sort((a, b) => a.priority.localeCompare(b.priority) || (a.startDate?.getTime() ?? 0) - (b.startDate?.getTime() ?? 0))
-      .slice(0, 8)
-      .map((c) => ({ id: c.id, rgsId: c.rgsId, title: c.title, account: c.account, priority: c.priority, open: c.open, best: c.best, fulfillable: c.fulfillable, startDate: c.startDate }));
+      .slice(0, 8);
+
     const now = Date.now();
     const aging = [
       { bucket: "0–15 d", count: 0 },
@@ -90,15 +181,15 @@ dashboardRouter.get(
       { bucket: "60+ d", count: 0 },
     ];
     openReqs.forEach((r) => {
-      const d = (now - r.createdAt.getTime()) / 86400_000;
+      const d = (now - new Date(r.createdAt).getTime()) / 86400_000;
       aging[d <= 15 ? 0 : d <= 30 ? 1 : d <= 60 ? 2 : 3].count += 1;
     });
 
-    res.json({
+    const payload = {
       metrics: {
         activeRgs: openReqs.length,
         openPositions: openReqs.length,
-        pool: Object.values(statusCount).reduce((a, b) => a + b, 0),
+        pool,
         bench: available,
         releasing,
         allocated,
@@ -119,18 +210,20 @@ dashboardRouter.get(
       skillGap,
       atRisk,
       aging,
-      pipeline: pipeline.map((p) => ({ stage: p.stage, count: p._count })),
-      lastImports,
+      pipeline: [],
+      lastImports: [],
       matching: {
         requirements: openReqs.length,
-        people: Object.values(statusCount).reduce((a, b) => a + b, 0),
+        people: pool,
         exact: fulfil.EXACT,
         strong: fulfil.STRONG,
         partial: fulfil.PARTIAL,
         none: fulfil.NONE,
-        excludedLockedOrHold: Math.max(0, reqs.length - openReqs.length) + onHoldCount,
+        excludedLockedOrHold: lockedInActive + onHoldCount,
         lastMatchedAt: lastMatch?.computedAt ?? null,
       },
-    });
+    };
+    dashCache.set(cacheKey, { at: Date.now(), payload });
+    res.json(payload);
   }),
 );

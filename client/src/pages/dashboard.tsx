@@ -34,7 +34,11 @@ const FULFIL_COLORS: Record<string, string> = { EXACT: "var(--exact)", STRONG: "
 const FULFIL_LABEL: Record<string, string> = { EXACT: "Exact profiles available", STRONG: "Strong fits only", PARTIAL: "Partial fits only", NONE: "No fit in pool" };
 
 export function DashboardPage() {
-  const q = useQuery({ queryKey: ["dashboard"], queryFn: () => api<Dash>("/api/dashboard") });
+  const q = useQuery({
+    queryKey: ["dashboard"],
+    queryFn: () => api<Dash>("/api/dashboard"),
+    staleTime: 60_000,
+  });
   if (q.isPending && !q.data) return <PageLoading label="Loading command center…" />;
   if (q.error && !q.data) return <ErrorState error={q.error} />;
   const d = q.data!;
