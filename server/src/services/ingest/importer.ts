@@ -30,22 +30,45 @@ export type RowError = { row: number; key?: string; message: string };
 
 const defsFor = (kind: ImportKind): FieldDef[] => (kind === "RGS" ? RGS_FIELDS : POOL_FIELDS);
 
-/** Rows that have the sheet's primary key (RGS ID / Employee ID). Junk / spacer rows do not count. */
-function rowsWithKey(grid: SheetGrid, mapping: Mapping, kind: ImportKind): { rows: CellValue[][]; rowNumbers: number[]; skipped: number } {
+/**
+ * Rows that belong in the open book:
+ * - must have RGS ID / Employee ID
+ * - RGS: skip fulfilled / cancelled (full Basefile dumps often mix these in)
+ */
+function rowsForImport(
+  grid: SheetGrid,
+  mapping: Mapping,
+  kind: ImportKind,
+): { rows: CellValue[][]; rowNumbers: number[]; skippedEmpty: number; skippedClosed: number } {
   const keyField = kind === "RGS" ? "rgsId" : "employeeId";
-  const col = mapping[keyField];
-  if (col === null || col === undefined) {
-    return { rows: grid.rows, rowNumbers: grid.rowNumbers, skipped: 0 };
-  }
+  const keyCol = mapping[keyField];
+  const statusCol = kind === "RGS" ? mapping.status : null;
   const rows: CellValue[][] = [];
   const rowNumbers: number[] = [];
+  let skippedEmpty = 0;
+  let skippedClosed = 0;
   for (let i = 0; i < grid.rows.length; i++) {
-    const key = asText(grid.rows[i][col])?.replace(/\.0$/, "");
-    if (!key) continue;
-    rows.push(grid.rows[i]);
+    const row = grid.rows[i];
+    const key = keyCol === null || keyCol === undefined ? "x" : asText(row[keyCol])?.replace(/\.0$/, "");
+    if (!key) {
+      skippedEmpty++;
+      continue;
+    }
+    if (kind === "RGS" && statusCol !== null && statusCol !== undefined) {
+      const st = parseRequirementStatus(row[statusCol]);
+      if (st === "FULFILLED" || st === "CANCELLED") {
+        skippedClosed++;
+        continue;
+      }
+    }
+    rows.push(row);
     rowNumbers.push(grid.rowNumbers[i] ?? grid.headerRow + 1 + i);
   }
-  return { rows, rowNumbers, skipped: grid.rows.length - rows.length };
+  return { rows, rowNumbers, skippedEmpty, skippedClosed };
+}
+
+function looksLikeFullDump(sheetName: string) {
+  return /base\s*file|basefile|\ball\b|full\s*dump|archive|history|master/i.test(sheetName);
 }
 
 export async function previewImport(kind: ImportKind, buffer: Buffer, fileName: string, sheetName?: string) {
@@ -53,7 +76,7 @@ export async function previewImport(kind: ImportKind, buffer: Buffer, fileName: 
   const grid = await readGrid(buffer, fileName, defs, sheetName);
   const mapping = autoMap(grid.headers, defs);
   const missing = defs.filter((d) => d.required && mapping[d.field] === null).map((d) => d.label);
-  const keyed = rowsWithKey(grid, mapping, kind);
+  const keyed = rowsForImport(grid, mapping, kind);
   const index = await getSkillIndex();
   const skillCols = kind === "RGS" ? ["primarySkill", "mandatorySkills", "desiredSkills"] : ["primarySkill", "secondarySkills", "skills"];
   const unknownSkills = new Map<string, number>();
@@ -64,6 +87,13 @@ export async function previewImport(kind: ImportKind, buffer: Buffer, fileName: 
       for (const t of index.split(asText(row[col]))) if (!index.resolve(t.token)) unknownSkills.set(t.token, (unknownSkills.get(t.token) ?? 0) + 1);
     }
   }
+  const openLikeSheets = grid.sheetNames.filter((s) => /open/i.test(s) && /rgs|req|demand/i.test(s));
+  const dumpHint =
+    kind === "RGS" && looksLikeFullDump(grid.sheetName) && openLikeSheets.length
+      ? `“${grid.sheetName}” looks like a full dump. Switch to “${openLikeSheets[0]}” for the open book.`
+      : kind === "RGS" && looksLikeFullDump(grid.sheetName)
+        ? `“${grid.sheetName}” looks like a full dump, not the filtered Open RGS sheet.`
+        : null;
   return {
     kind,
     sheetName: grid.sheetName,
@@ -71,7 +101,9 @@ export async function previewImport(kind: ImportKind, buffer: Buffer, fileName: 
     headerRow: grid.headerRow,
     headers: grid.headers,
     totalRows: keyed.rows.length,
-    skippedEmptyRows: keyed.skipped,
+    skippedEmptyRows: keyed.skippedEmpty,
+    skippedClosedRows: keyed.skippedClosed,
+    sheetHint: dumpHint,
     sample: keyed.rows.slice(0, 8).map((r) => r.map((c) => (c instanceof Date ? c.toISOString().slice(0, 10) : c))),
     fields: defs.map((d) => ({ field: d.field, label: d.label, required: Boolean(d.required) })),
     mapping,
@@ -291,7 +323,7 @@ export async function commitImport(opts: {
   const missing = defs.filter((d) => d.required && (mapping[d.field] === null || mapping[d.field] === undefined));
   if (missing.length) throw badRequest(`Map the required column(s): ${missing.map((m) => m.label).join(", ")}`);
 
-  const keyed = rowsWithKey(gridFull, mapping, opts.kind);
+  const keyed = rowsForImport(gridFull, mapping, opts.kind);
   const grid: SheetGrid = { ...gridFull, rows: keyed.rows, rowNumbers: keyed.rowNumbers };
 
   const { requireQuarter, resolveQuarter } = await import("../quarters/service.js");

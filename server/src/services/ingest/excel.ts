@@ -93,10 +93,26 @@ function pickHeader(matrix: CellValue[][], defs: FieldDef[]) {
   return { index: best, score: bestScore };
 }
 
+/** Prefer the Open RGS / talent tab over a full Basefile dump with the same headers. */
+export function sheetNameBoost(name: string, defs: FieldDef[]): number {
+  const n = name.toLowerCase().trim();
+  const rgs = defs.some((d) => d.field === "rgsId");
+  if (rgs) {
+    if (/\bopen\s*rgs\b|\bopen\s*req|\bopen\s*demand/.test(n)) return 200;
+    if (/\bopen\b/.test(n) && /rgs|req|demand/.test(n)) return 150;
+    if (/base\s*file|basefile|\ball\b|full\s*dump|archive|history|master|closed/.test(n)) return -80;
+    if (/demand|rgs|requirement/.test(n)) return 40;
+    return 0;
+  }
+  if (/talent|pool|bench|associat|resource/.test(n)) return 100;
+  if (/base\s*file|basefile|dump|archive|history/.test(n)) return -40;
+  return 0;
+}
+
 /**
  * Read an .xlsx/.csv upload into a grid. The file name is irrelevant. Every sheet is scored
  * against the expected columns, including hidden ones, and the sheet that actually holds
- * those columns wins. A cover tab with the same header and fewer rows does not.
+ * those columns wins. For RGS, an "Open RGS" tab beats a larger "Basefile" dump with the same headers.
  */
 export async function readGrid(buffer: Buffer, fileName: string, defs: FieldDef[], preferredSheet?: string): Promise<SheetGrid> {
   const lower = fileName.toLowerCase();
@@ -124,18 +140,24 @@ export async function readGrid(buffer: Buffer, fileName: string, defs: FieldDef[
 
   if (!candidates.length) throw badRequest("The workbook has no sheets.");
   const sheetNames = candidates.map((c) => c.name);
-  const scoreOf = (packed: Packed[]) => {
+  const scoreOf = (name: string, packed: Packed[]) => {
     const header = pickHeader(packed.slice(0, HEADER_SCAN_ROWS).map((p) => p.values), defs);
     const dataRows = Math.max(0, packed.length - (header.index + 1));
-    return { header, dataRows };
+    const nameBoost = sheetNameBoost(name, defs);
+    return { header, dataRows, nameBoost };
   };
+  const better = (a: ReturnType<typeof scoreOf>, b: ReturnType<typeof scoreOf>) =>
+    a.header.score > b.header.score ||
+    (a.header.score === b.header.score && a.nameBoost > b.nameBoost) ||
+    (a.header.score === b.header.score && a.nameBoost === b.nameBoost && a.dataRows > b.dataRows);
+
   const want = preferredSheet?.trim().toLowerCase();
   let chosen = want ? candidates.find((c) => c.name.trim().toLowerCase() === want) : undefined;
-  let picked = chosen ? scoreOf(chosen.packed) : { header: { index: 0, score: -1 }, dataRows: -1 };
+  let picked = chosen ? scoreOf(chosen.name, chosen.packed) : { header: { index: 0, score: -1 }, dataRows: -1, nameBoost: -999 };
   if (!chosen) {
     for (const c of candidates) {
-      const s = scoreOf(c.packed);
-      if (s.header.score > picked.header.score || (s.header.score === picked.header.score && s.dataRows > picked.dataRows)) {
+      const s = scoreOf(c.name, c.packed);
+      if (better(s, picked)) {
         chosen = c;
         picked = s;
       }

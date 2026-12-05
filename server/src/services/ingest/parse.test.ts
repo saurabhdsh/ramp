@@ -148,6 +148,20 @@ describe("column auto-mapping", () => {
     const forced = await readGrid(buf, fileName, RGS_FIELDS, "summary");
     expect(forced.sheetName).toBe("Summary");
     expect(forced.rows).toHaveLength(1);
+
+    // A larger Basefile dump must not beat a smaller Open RGS tab with the same headers.
+    const wb2 = new ExcelJS.Workbook();
+    const open = wb2.addWorksheet("Open RGS");
+    open.addRow(["Requirement Id", "Role", "Customer Name", "Requirement Status"]);
+    open.addRow(["O-1", "Java", "Acme", "Open"]);
+    open.addRow(["O-2", "AWS", "Acme", "Open"]);
+    const base = wb2.addWorksheet("Basefile");
+    base.addRow(["Requirement Id", "Role", "Customer Name", "Requirement Status"]);
+    for (let i = 0; i < 20; i++) base.addRow([`B-${i}`, "Java", "Acme", "Open"]);
+    const buf2 = Buffer.from(await wb2.xlsx.writeBuffer());
+    const preferred = await readGrid(buf2, "pack.xlsx", RGS_FIELDS);
+    expect(preferred.sheetName).toBe("Open RGS");
+    expect(preferred.rows).toHaveLength(2);
   });
   it("maps typical pool headers", () => {
     const m = autoMap(["Emp ID", "Employee Name", "Allocation Status", "Release Date", "Primary Skill", "Secondary Skills", "Base Branch"], POOL_FIELDS);

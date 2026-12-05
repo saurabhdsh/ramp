@@ -276,6 +276,8 @@ export function InsightsPage() {
 type Preview = {
   kind: "RGS" | "POOL"; sheetName: string; sheetNames: string[]; headerRow: number; headers: string[]; totalRows: number;
   skippedEmptyRows?: number;
+  skippedClosedRows?: number;
+  sheetHint?: string | null;
   sample: (string | number | boolean | null)[][]; fields: { field: string; label: string; required: boolean }[];
   mapping: Record<string, number | null>; missingRequired: string[]; unknownSkills: { token: string; count: number }[];
 };
@@ -411,13 +413,20 @@ function ImportWizard({ kind, quarterId, quarterLabel, onDone }: { kind: "RGS" |
             </span>
             <span>Header row {preview.headerRow}</span>
             <span className="font-semibold text-[var(--ink)]">
-              {preview.totalRows.toLocaleString()} {kind === "RGS" ? "requirements" : "people"}
+              {preview.totalRows.toLocaleString()} {kind === "RGS" ? "open requirements" : "people"} will import
             </span>
-            {(preview.skippedEmptyRows ?? 0) > 0 && (
-              <span>{preview.skippedEmptyRows!.toLocaleString()} blank / no-ID rows ignored</span>
+            {(preview.skippedClosedRows ?? 0) > 0 && (
+              <span>{preview.skippedClosedRows!.toLocaleString()} closed / fulfilled ignored</span>
             )}
-            <span>Only rows with a {kind === "RGS" ? "RGS ID" : "Employee ID"} are imported.</span>
+            {(preview.skippedEmptyRows ?? 0) > 0 && (
+              <span>{preview.skippedEmptyRows!.toLocaleString()} blank / no-ID ignored</span>
+            )}
           </div>
+          {preview.sheetHint && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-900">
+              {preview.sheetHint} Use the Sheet dropdown above to switch.
+            </div>
+          )}
           {(kind === "RGS" || kind === "POOL") && (
             <div className="grid gap-3 md:grid-cols-3">
               {(kind === "RGS"
