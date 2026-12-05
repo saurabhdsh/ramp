@@ -317,6 +317,18 @@ export async function commitImport(opts: {
 
   invalidateSkillIndex();
   invalidatePool();
+
+  let intelligence: { total: number; processed: number; skipped: number; matchReady: number; needsReview: number } | null = null;
+  if (opts.kind === "RGS" && loaded) {
+    try {
+      const { persistIntelligenceForQuarter } = await import("../intelligence/persist.js");
+      intelligence = await persistIntelligenceForQuarter(quarterId, { force: true });
+      logger.info("requirement intelligence persisted", intelligence);
+    } catch (err) {
+      logger.error("requirement intelligence failed", { err: String(err) });
+    }
+  }
+
   const done = await prisma.importBatch.update({
     where: { id: batch.id },
     data: {
@@ -335,5 +347,5 @@ export async function commitImport(opts: {
     logger.error("rematch after import failed", { err: String(err) });
     return null;
   });
-  return { batch: done, deactivated, closed, rematch: rm };
+  return { batch: done, deactivated, closed, rematch: rm, intelligence };
 }

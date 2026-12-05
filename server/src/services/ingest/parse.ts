@@ -93,12 +93,16 @@ export function parseAvailability(v: CellValue | undefined): AvailabilityStatus 
 }
 
 export function parseRequirementStatus(v: CellValue | undefined): RequirementStatus {
-  const s = String(v ?? "").toLowerCase();
+  const s = String(v ?? "").toLowerCase().trim();
   if (!s) return "OPEN";
-  if (/cancel|withdraw|dropped|lost/.test(s)) return "CANCELLED";
-  if (/fulfil|fulfill|filled|closed|complete/.test(s)) return "FULFILLED";
+  // Commercial Closed/WON or WON must never mark a demand fulfilled.
+  if (/closed\s*\/?\s*won|closed-won|\bswon\b|\bwon\b/.test(s) && !/fulfil|fulfill|filled|complete/.test(s)) return "OPEN";
+  if (/cancel|withdraw|dropped/.test(s)) return "CANCELLED";
+  // "closed" alone may be commercial; only treat as fulfilled with fulfilment language.
+  if (/fulfil|fulfill|filled|complete/.test(s)) return "FULFILLED";
+  if (/^closed$/.test(s)) return "FULFILLED";
   if (/hold|pause|freeze|lock/.test(s)) return "ON_HOLD";
-  if (/propos|shared|submitted|interview/.test(s)) return "PROPOSED";
+  if (/propos|shared|submitted|interview|offer/.test(s)) return "PROPOSED";
   if (/sourc|progress|working/.test(s)) return "SOURCING";
   return "OPEN";
 }

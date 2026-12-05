@@ -163,9 +163,10 @@ export const TAXONOMY: TaxonomyRow[] = [
   ["Data Science", "AI", ["data scientist", "statistics", "statistical modeling"]],
 
   // ── Testing ──────────────────────────────────────────────
-  ["Manual Testing", "Testing", ["functional testing", "manual qa", "sit", "uat", "regression testing"]],
-  ["Automation Testing", "Testing", ["test automation", "qa automation", "automation qa"]],
-  ["Selenium", "Testing", ["selenium webdriver", "webdriver"], "Automation Testing"],
+  ["Quality Engineering", "Testing", ["qe", "quality eng", "quality assurance", "qa engineering"]],
+  ["Manual Testing", "Testing", ["functional testing", "manual qa", "sit", "uat", "regression testing"], "Quality Engineering"],
+  ["Automation Testing", "Testing", ["test automation", "qa automation", "automation qa", "web/ui automation", "web ui automation"], "Quality Engineering"],
+  ["Selenium", "Testing", ["selenium webdriver", "webdriver", "selenium e2", "selenium automation testing"], "Automation Testing"],
   ["Cucumber", "Testing", ["bdd", "gherkin"], "Automation Testing"],
   ["TestNG", "Testing", [], "Automation Testing"],
   ["Playwright", "Testing", [], "Automation Testing"],

@@ -15,6 +15,9 @@ import { asksPhrase, requirementPhraseClause, skillPhrases } from "../services/s
 import { aiExplainMatches } from "../services/ai/assist.js";
 import { matchesWorkbook } from "../services/export/excel.js";
 import type { MatchOutcome } from "../services/matching/engine.js";
+import { persistRequirementIntelligence, persistIntelligenceForQuarter, generateIntelligenceAudit, dictionaryCoverage } from "../services/intelligence/index.js";
+import { OPEN_RGS_HEADERS } from "../services/ask/columns.js";
+import { activeQuarterId } from "../services/quarters/context.js";
 
 function shownSkills(
   skills: { minProficiency: number | null; skill: { name: string } }[],
@@ -91,7 +94,9 @@ requirementsRouter.get(
       items: rows.map((r) => ({
         id: r.id,
         rgsId: r.rgsId,
-        title: r.title,
+        title: r.functionalRole || r.title,
+        recordedTitle: r.title,
+        functionalRole: r.functionalRole,
         account: r.account,
         location: r.location,
         experience: fmtExp(r.minExperience, r.maxExperience),
@@ -102,6 +107,11 @@ requirementsRouter.get(
         priority: r.priority,
         status: r.status,
         requirementStatus: sheetRequirementStatus(r.raw, r.status),
+        demandStatus: r.demandStatus,
+        commercialStatus: r.commercialStatus,
+        staffingContext: r.staffingContext,
+        matchReady: r.matchReady,
+        needsReview: r.needsReview,
         mandatory: shownSkills(r.skills.filter((s) => s.importance === "MANDATORY"), searchPhrases, index, 5),
         desired: shownSkills(r.skills.filter((s) => s.importance === "DESIRED"), searchPhrases, index, 3),
         exact: r.poolExact,
@@ -112,6 +122,35 @@ requirementsRouter.get(
         pipeline: r._count.pipeline,
       })),
     });
+  }),
+);
+
+requirementsRouter.get(
+  "/intelligence/dictionary",
+  requirePermission("requirement:read"),
+  h(async (_req, res) => {
+    res.json(dictionaryCoverage(OPEN_RGS_HEADERS));
+  }),
+);
+
+requirementsRouter.get(
+  "/intelligence/audit",
+  requirePermission("requirement:read"),
+  h(async (_req, res) => {
+    res.json(await generateIntelligenceAudit(activeQuarterId() ?? undefined));
+  }),
+);
+
+requirementsRouter.post(
+  "/intelligence/reprocess",
+  requirePermission("requirement:write"),
+  h(async (req, res) => {
+    const quarterId = activeQuarterId();
+    if (!quarterId) throw badRequest("No active quarter");
+    const force = req.query.force !== "false";
+    const result = await persistIntelligenceForQuarter(quarterId, { force });
+    await audit(req.user!.id, "requirement.intelligence_reprocess", "Requirement", null, result);
+    res.json(result);
   }),
 );
 
@@ -129,6 +168,18 @@ requirementsRouter.get(
     });
     if (!r) throw notFound("RGS not found");
     res.json({ ...r, experience: fmtExp(r.minExperience, r.maxExperience) });
+  }),
+);
+
+requirementsRouter.post(
+  "/:id/intelligence",
+  requirePermission("requirement:write"),
+  h(async (req, res) => {
+    const r = await prisma.requirement.findFirst({ where: { ...qReq(), OR: [{ id: req.params.id }, { rgsId: req.params.id }] }, select: { id: true } });
+    if (!r) throw notFound("RGS not found");
+    const result = await persistRequirementIntelligence(r.id, { force: true });
+    await audit(req.user!.id, "requirement.intelligence", "Requirement", r.id, result ?? undefined);
+    res.json(result);
   }),
 );
 

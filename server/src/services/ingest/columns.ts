@@ -20,7 +20,8 @@ export const RGS_FIELDS: FieldDef[] = [
   { field: "positions", label: "No. of positions", aliases: ["positions", "no of positions", "number of positions", "openings", "qty", "quantity", "no of resources", "open positions"] },
   { field: "startDate", label: "Required by / Start date", aliases: ["start date", "required by", "required date", "need by", "date required", "expected start date", "project start date", "rgs start date", "fulfilment date", "need date", "requirement start date"] },
   { field: "priority", label: "Priority", aliases: ["priority", "criticality", "urgency", "severity"] },
-  { field: "status", label: "Status", aliases: ["status", "rgs status", "requirement status", "state", "stage"] },
+  // Do not alias bare "stage" — Opportunity Stage is commercial, not demand status.
+  { field: "status", label: "Status", aliases: ["status", "rgs status", "requirement status", "state", "demand status", "internal status"] },
   { field: "primarySkill", label: "Primary skill", aliases: ["primary skill", "primary skills", "core skill", "main skill", "key skill", "technology", "primary competency", "primary competency proficiency details", "primary competency proficiency"] },
   { field: "mandatorySkills", label: "Mandatory skills", aliases: ["mandatory skills", "mandatory skill", "must have", "must have skills", "required skills", "skills required", "skill set", "skillset", "skills", "technical skills", "key skills", "mandatory", "microskill proficiency dtls", "microskill proficiency details", "microskill proficiency", "micro skills"] },
   { field: "desiredSkills", label: "Desired skills", aliases: ["desired skills", "good to have", "nice to have", "secondary skills", "secondary skill", "optional skills", "preferred skills", "additional skills", "desirable skills", "secondary competency"] },

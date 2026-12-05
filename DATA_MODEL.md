@@ -16,7 +16,7 @@ Setting (key → JSON)  e.g. match.config
 
 | Table | Purpose | Key fields |
 |---|---|---|
-| **Requirement** | One RGS | `rgsId` (unique, the business key), title, account, project, BU, location, country, workMode, min/maxExperience, grade, positions, filled, startDate, priority P1–P3, status OPEN→SOURCING→PROPOSED→FULFILLED (or ON_HOLD/CANCELLED), raw skill text, description, `raw` row JSON |
+| **Requirement** | One RGS | `rgsId` (unique, the business key), title, account, project, BU, location, country, workMode, min/maxExperience, grade, positions, filled, startDate, priority P1–P3, status OPEN→SOURCING→PROPOSED→FULFILLED (or ON_HOLD/CANCELLED), raw skill text, description, `raw` row JSON, plus Semantic Requirement Intelligence: `intelligence` JSON, `intelligenceVersion`, `sourceFingerprint`, `functionalRole`, `recordedRole`, independent lifecycle denorms (`demandStatus`, `confirmationStatus`, `commercialStatus`, `proposalStatus`, `recruitmentStatus`), `staffingContext`, `matchReady`, `needsReview` |
 | **RequirementSkill** | Normalised skill demand | importance MANDATORY/DESIRED, source SHEET/TEXT/AI/MANUAL, minProficiency |
 | **Profile** | One person in the pool | `employeeId` (unique), grade, designation, totalExperience, location, status BENCH/RELEASING/ALLOCATED/NOTICE/UNAVAILABLE, availableFrom, currentProject, certifications[], isActive, `raw` |
 | **ProfileSkill** | Normalised skill supply | proficiency 1–5, years, isPrimary |

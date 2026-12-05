@@ -1,0 +1,1737 @@
+{
+  "generatedAt": "2026-12-05T03:25:12.250Z",
+  "normalizationVersion": "1.0.0",
+  "dictionaryVersion": "1.0.0",
+  "totalOpenRgsRowsDiscovered": 500,
+  "totalRowsSuccessfullyProcessed": 500,
+  "totalUniqueRequirements": 500,
+  "duplicateRepeatedRowFindings": [],
+  "totalColumnsSemanticallyMapped": 132,
+  "unresolvedColumnMappings": [],
+  "identifiedBusinessEntities": [
+    "flag",
+    "organization",
+    "skill",
+    "finance",
+    "recruitment",
+    "customer",
+    "allocation",
+    "proposal",
+    "temporal",
+    "delivery",
+    "demand",
+    "commercial",
+    "role",
+    "experience",
+    "location",
+    "identifier",
+    "narrative"
+  ],
+  "skillTaxonomyDistribution": [
+    {
+      "name": "Python",
+      "count": 104
+    },
+    {
+      "name": "SQL",
+      "count": 100
+    },
+    {
+      "name": "Java",
+      "count": 83
+    },
+    {
+      "name": "TypeScript",
+      "count": 57
+    },
+    {
+      "name": "Terraform",
+      "count": 54
+    },
+    {
+      "name": "Angular",
+      "count": 45
+    },
+    {
+      "name": "HTML",
+      "count": 37
+    },
+    {
+      "name": "Machine Learning",
+      "count": 37
+    },
+    {
+      "name": "Pandas",
+      "count": 37
+    },
+    {
+      "name": "NLP",
+      "count": 37
+    },
+    {
+      "name": "Selenium",
+      "count": 32
+    },
+    {
+      "name": "Cucumber",
+      "count": 32
+    },
+    {
+      "name": "TestNG",
+      "count": 32
+    },
+    {
+      "name": "API Testing",
+      "count": 32
+    },
+    {
+      "name": "Salesforce",
+      "count": 32
+    },
+    {
+      "name": "Apex",
+      "count": 32
+    },
+    {
+      "name": "Lightning Web Components",
+      "count": 32
+    },
+    {
+      "name": "Power BI",
+      "count": 30
+    },
+    {
+      "name": "Data Modeling",
+      "count": 30
+    },
+    {
+      "name": "AWS",
+      "count": 29
+    }
+  ],
+  "functionalRoleDistribution": [
+    {
+      "name": "Data Engineer",
+      "count": 70
+    },
+    {
+      "name": "DevOps Engineer",
+      "count": 54
+    },
+    {
+      "name": "Frontend Engineer",
+      "count": 37
+    },
+    {
+      "name": "Data Scientist",
+      "count": 37
+    },
+    {
+      "name": "Automation Tester / QA",
+      "count": 32
+    },
+    {
+      "name": "Salesforce Developer",
+      "count": 32
+    },
+    {
+      "name": "Power BI Developer",
+      "count": 30
+    },
+    {
+      "name": "Java Microservices Developer",
+      "count": 27
+    },
+    {
+      "name": "Mainframe Developer",
+      "count": 26
+    },
+    {
+      "name": "Mobile Developer",
+      "count": 24
+    },
+    {
+      "name": "Guidewire PolicyCenter Developer",
+      "count": 24
+    },
+    {
+      "name": "Senior AI Engineer",
+      "count": 22
+    },
+    {
+      "name": "SAP Consultant",
+      "count": 22
+    },
+    {
+      "name": "Full Stack Developer",
+      "count": 22
+    },
+    {
+      "name": "ServiceNow Developer",
+      "count": 21
+    },
+    {
+      "name": "Backend Engineer",
+      "count": 20
+    }
+  ],
+  "lifecycleStatusDistribution": {
+    "demand": {
+      "In Progress": 141,
+      "Open": 258,
+      "Proposed": 101
+    },
+    "commercial": {
+      "Pipeline": 342,
+      "SWON": 158
+    },
+    "proposal": {
+      "Screening": 141,
+      "Not Proposed": 204,
+      "Customer Evaluation Initiated": 54,
+      "Proposed to Account": 101
+    },
+    "recruitment": {
+      "Screening": 141,
+      "Proposed": 305,
+      "Customer Evaluation / Screening": 54
+    },
+    "confirmation": {
+      "(none)": 500
+    }
+  },
+  "experienceInconsistencies": 0,
+  "roleClassificationInconsistencies": 0,
+  "missingMandatoryInformation": 0,
+  "unresolvedSemanticAmbiguities": 0,
+  "requirementsReadyForTalentMatching": 500,
+  "requirementsRequiringManualReview": 0,
+  "existingMatchingDefectsIdentified": [
+    "Prior importer collapsed ~132 Open RGS columns into ~20 fields, discarding independent lifecycle dimensions",
+    "parseRequirementStatus treated 'closed' as FULFILLED, risking commercial Closed/WON misclassification if mapped to status",
+    "autoMap could score Opportunity Stage onto status via alias 'stage'",
+    "Recorded Role=Developer with QA narrative was matched as application development without functional-role inference",
+    "Structured experience band silently replaced narrative experience instead of preserving both",
+    "Resource proposal RECALLED could be conflated with demand cancellation in a single status model",
+    "Duplicate RGS IDs: later row won and earlier proposals were discarded"
+  ],
+  "codeChangesImplemented": [
+    "services/intelligence/* — dictionary, interpret, lifecycle, roles, skills, experience, persist, audit",
+    "Prisma Requirement intelligence denormalized fields + JSON blob",
+    "Importer hooks intelligence after RGS commit",
+    "Matching uses functional role / soft experience bounds / staffing context",
+    "ASK lifecycle-aware query primitives",
+    "Requirement detail UI intelligence panels",
+    "Regression tests including Medtronic reference fixture"
+  ],
+  "outstandingLimitations": [
+    "Medtronic reference case is validated via curated fixture; production extracts may use additional column aliases",
+    "LLM is not used for field extraction in v1 — deterministic + controlled inference only",
+    "Resource proposals stored inside intelligence JSON; not a separate first-class table yet",
+    "Remote-working eligibility is intentionally never inferred from Offshore",
+    "E1–E5 proficiency labels preserved but not business-validated",
+    "Full-dataset audit numbers reflect whatever is loaded in the active quarter database"
+  ],
+  "qualityFindings": [
+    {
+      "rgsId": "RGS-2026-10004",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10006",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10009",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10013",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10020",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10022",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10026",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10027",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10028",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10032",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10039",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10039",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10044",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10047",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10048",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10049",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10053",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10058",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10068",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10077",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10079",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10082",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10084",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10085",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10086",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10090",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10093",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10096",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10105",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10126",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10128",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10128",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10129",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10129",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10132",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10134",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10136",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10138",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10146",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10148",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10150",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10150",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10156",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10164",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10166",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10168",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10169",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10182",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10182",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10184",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10184",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10188",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10188",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10194",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10195",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10202",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10206",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10206",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10207",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10208",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10219",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10222",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10225",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10227",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10236",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10237",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10238",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10240",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10242",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10243",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10245",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10246",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10248",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10249",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10253",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10253",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10256",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10257",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10259",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10262",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10263",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10268",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10269",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10272",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10278",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10280",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10283",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10286",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10287",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10290",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10295",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10297",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10299",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10303",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10304",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10305",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10308",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10309",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10309",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10310",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10315",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10315",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10318",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10324",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10325",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10328",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10341",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10345",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10348",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10353",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10357",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10358",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10359",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10360",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10365",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10369",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10369",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10370",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10370",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10375",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10380",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10381",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10387",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10387",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10389",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10390",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10392",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10392",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10394",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10398",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10404",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10405",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10407",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10410",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10415",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10416",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10420",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10421",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10421",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10424",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10429",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10431",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10431",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10434",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10437",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10440",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10447",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10448",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10458",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10459",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10464",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10465",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10469",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10469",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10470",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10472",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10475",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10479",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10484",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10487",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10487",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10019",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10019",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10029",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10036",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10050",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10050",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10059",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10061",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10061",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10074",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10083",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10100",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10100",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10101",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10109",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10124",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10130",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10139",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10154",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10159",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10159",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10161",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10175",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10181",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10183",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10193",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10198",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10201",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10211",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10215",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10220",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10224",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10224",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10228",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10250",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10251",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10265",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10270",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10271",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10271",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10273",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10273",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10289",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10302",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10302",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10311",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10314",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10316",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10322",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10342",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10356",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10361",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10361",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10377",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10382",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10386",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10391",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10393",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10397",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10406",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10417",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10432",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10443",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10452",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10456",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10462",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10462",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10466",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10466",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10473",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10493",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10495",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10002",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10046",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10052",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10097",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10112",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10144",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10144",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10149",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10213",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10323",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10326",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10333",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10011",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10065",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10231",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    },
+    {
+      "rgsId": "RGS-2026-10231",
+      "code": "PROPOSAL_RECALLED_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Resource proposal recalled while demand remains open — recall is proposal-scoped"
+    },
+    {
+      "rgsId": "RGS-2026-10482",
+      "code": "COMMERCIAL_WON_DEMAND_OPEN",
+      "severity": "info",
+      "message": "Commercial opportunity is won/closed while demand remains operationally open — valid coexistence"
+    }
+  ]
+}

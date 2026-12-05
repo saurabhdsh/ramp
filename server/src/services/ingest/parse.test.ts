@@ -33,8 +33,10 @@ describe("parsers", () => {
     expect(parseRequirementStatus("Open")).toBe("OPEN");
     expect(parseRequirementStatus("In Progress")).toBe("SOURCING");
     expect(parseRequirementStatus("Proposed")).toBe("PROPOSED");
-    expect(parseRequirementStatus("Closed/WON")).toBe("FULFILLED");
+    expect(parseRequirementStatus("Closed/WON")).toBe("OPEN"); // commercial win ≠ demand fulfilled
+    expect(parseRequirementStatus("WON")).toBe("OPEN");
     expect(parseRequirementStatus("Closed - Fulfilled")).toBe("FULFILLED");
+    expect(parseRequirementStatus("Closed")).toBe("FULFILLED");
     expect(parseRequirementStatus("Locked")).toBe("ON_HOLD");
     expect(parseRequirementStatus("LOCKED")).toBe("ON_HOLD");
     expect(blankIfPlaceholder("Not Available")).toBeNull();

@@ -14,7 +14,9 @@
     "db:deploy": "prisma migrate deploy",
     "db:seed": "tsx src/seed/index.ts",
     "db:reset": "prisma migrate reset --force",
-    "rematch": "tsx src/scripts/rematch.ts"
+    "rematch": "tsx src/scripts/rematch.ts",
+    "intelligence": "tsx src/scripts/processIntelligence.ts --force --audit",
+    "intelligence:audit-file": "node --import tsx src/scripts/auditOpenRgsFile.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.39.0",

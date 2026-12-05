@@ -18,6 +18,11 @@ import {
   type ProfileInput,
   type RequirementInput,
 } from "./engine.js";
+import {
+  applyIntelligenceToRequirementInput,
+  explainMatchAgainstIntelligence,
+  type RequirementIntelligence,
+} from "../intelligence/index.js";
 
 export const ACTIVE_RGS_STATUSES = ["OPEN", "SOURCING", "PROPOSED"] as const;
 
@@ -75,7 +80,9 @@ export async function loadPool(force = false, quarterId = activeQuarterId()): Pr
   return profiles;
 }
 
-type ReqWithSkills = Prisma.RequirementGetPayload<{ include: { skills: true } }>;
+type ReqWithSkills = Prisma.RequirementGetPayload<{ include: { skills: true } }> & {
+  intelligence?: Prisma.JsonValue | null;
+};
 
 function practiceSkillIds(raw: unknown, index: SkillIndex): string[] {
   const record = sheetRecord(raw);
@@ -88,9 +95,14 @@ function practiceSkillIds(raw: unknown, index: SkillIndex): string[] {
   return ids;
 }
 
+function intelOf(r: ReqWithSkills): RequirementIntelligence | null {
+  if (!r.intelligence || typeof r.intelligence !== "object") return null;
+  return r.intelligence as unknown as RequirementIntelligence;
+}
+
 export function toRequirementInput(r: ReqWithSkills, index?: SkillIndex): RequirementInput {
   const skills = r.skills.map((s) => ({ skillId: s.skillId, importance: s.importance, minProficiency: s.minProficiency }));
-  return {
+  const base: RequirementInput = {
     id: r.id,
     rgsId: r.rgsId,
     title: r.title,
@@ -103,6 +115,7 @@ export function toRequirementInput(r: ReqWithSkills, index?: SkillIndex): Requir
     startDate: r.startDate,
     skills: index ? withoutPracticeSkill(skills, practiceSkillIds(r.raw, index)) : skills,
   };
+  return applyIntelligenceToRequirementInput(base, intelOf(r));
 }
 
 const FULL_POOL = 100_000;
@@ -123,13 +136,27 @@ export async function liveMatch(requirementId: string, overrides: Partial<MatchC
   const eligible = allowed ? pool.filter((person) => allowed.has(person.status)) : pool;
   const all = matchRequirement(toRequirementInput(req, index), eligible, index, cfg, FULL_POOL);
   const counts = tally(all);
+  const intel = intelOf(req);
+  const poolById = new Map(eligible.map((p) => [p.id, p]));
+  const outcomes = all.slice(0, limit).map((o) => {
+    const p = poolById.get(o.profileId);
+    const fit = explainMatchAgainstIntelligence(
+      o,
+      intel,
+      p
+        ? { designation: p.designation, totalExperience: p.totalExperience, location: p.location, status: p.status }
+        : { designation: null, totalExperience: null, location: null, status: "BENCH" },
+    );
+    return { ...o, fit };
+  });
   return {
     requirement: req,
-    outcomes: all.slice(0, limit),
+    outcomes,
     counts,
     mappable: counts.EXACT + counts.STRONG + counts.PARTIAL,
     config: cfg,
     poolSize: pool.length,
+    staffingContext: intel?.interpretation.staffingContext ?? req.staffingContext ?? null,
   };
 }
 

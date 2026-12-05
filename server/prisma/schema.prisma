@@ -205,6 +205,20 @@ model Requirement {
   description        String?
   /// original row exactly as it appeared in the sheet
   raw                Json?
+  /// Canonical Semantic Requirement Intelligence (evidence-grounded JSON)
+  intelligence         Json?
+  intelligenceVersion  String?
+  sourceFingerprint    String?
+  functionalRole       String?
+  recordedRole         String?
+  demandStatus         String?
+  confirmationStatus   String?
+  commercialStatus     String?
+  proposalStatus       String?
+  recruitmentStatus    String?
+  staffingContext      String?
+  matchReady           Boolean  @default(false)
+  needsReview          Boolean  @default(false)
   importBatchId      String?
   importBatch        ImportBatch?      @relation(fields: [importBatchId], references: [id])
   createdAt          DateTime          @default(now())
@@ -218,6 +232,14 @@ model Requirement {
   @@index([quarterId, status])
   @@index([status])
   @@index([priority])
+  @@index([matchReady])
+  @@index([needsReview])
+  @@index([functionalRole])
+  @@index([demandStatus])
+  @@index([commercialStatus])
+  @@index([proposalStatus])
+  @@index([recruitmentStatus])
+  @@index([staffingContext])
 }
 
 model RequirementSkill {

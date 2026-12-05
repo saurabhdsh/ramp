@@ -12,7 +12,8 @@ import { asksForRequestor, asksToMap, buildSheetCells, cellMatches, columnValue,
 import { groundModelQuery, interpretQuery, mergeQuery, type SemanticQuery } from "./semantic.js";
 import { type AskDictionary, type FreeAsk } from "./understand.js";
 import { bareOpenRgsQuestion, bestAccountName, extractAccountPhrase, matchRgsTokens, parseIntentRules, type Intent } from "./intent.js";
-import { qProf, qReq } from "../quarters/context.js";
+import { activeQuarterId, qProf, qReq } from "../quarters/context.js";
+import { hasLifecycleSignal, lifecycleWhere, parseLifecycleAsk } from "../intelligence/askPrimitives.js";
 
 export type ProfileCard = {
   profileId: string;
@@ -847,6 +848,67 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
     blocks.push(...spoken.blocks);
     handled = true;
   }
+  const lifeFilter = !handled && noNamedId ? parseLifecycleAsk(question) : null;
+  if (lifeFilter && hasLifecycleSignal(lifeFilter)) {
+    const where = lifecycleWhere(lifeFilter, activeQuarterId());
+    const total = await prisma.requirement.count({ where });
+    const rows = await prisma.requirement.findMany({
+      where,
+      orderBy: [{ priority: "asc" }, { startDate: "asc" }],
+      take: 25,
+      select: {
+        id: true,
+        rgsId: true,
+        raw: true,
+        title: true,
+        account: true,
+        location: true,
+        functionalRole: true,
+        demandStatus: true,
+        commercialStatus: true,
+        proposalStatus: true,
+        recruitmentStatus: true,
+        confirmationStatus: true,
+        staffingContext: true,
+        poolExact: true,
+        poolStrong: true,
+        poolPartial: true,
+        priority: true,
+      },
+    });
+    reading = "Interpreted as a lifecycle / multi-dimensional requirement intelligence query over normalised Open RGS fields.";
+    blocks.push({ type: "stats", title: "Matching requirements", items: [{ label: "Count", value: total }] });
+    if (rows.length) {
+      blocks.push({
+        type: "requirements",
+        title: "Requirements",
+        items: rows.map((r) => ({
+          id: r.id,
+          rgsId: spokenRgs(r.raw, r.rgsId),
+          title: r.functionalRole || r.title,
+          priority: r.priority,
+          detail: [
+            r.account,
+            r.demandStatus && `demand ${r.demandStatus}`,
+            r.confirmationStatus && `confirm ${r.confirmationStatus}`,
+            r.commercialStatus && `commercial ${r.commercialStatus}`,
+            r.proposalStatus && `proposal ${r.proposalStatus}`,
+            r.recruitmentStatus && `recruitment ${r.recruitmentStatus}`,
+            r.staffingContext,
+            `${r.poolExact + r.poolStrong + r.poolPartial} mappable`,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        })),
+      });
+    }
+    answer =
+      total === 0
+        ? "No requirements match those lifecycle and business filters in the loaded Open RGS book."
+        : `${total} requirement(s) match. Counts come from normalised demand, commercial, proposal and recruitment fields — commercial WON does not hide open demand.`;
+    intent = { ...intent, kind: "LIST_RGS" };
+    handled = true;
+  }
   const free = !handled && noNamedId ? await answerFreeQuestion(question, askModel) : null;
   if (free) {
     answer = free.answer;
@@ -889,14 +951,22 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
         const label = requestId !== req.rgsId ? `${requestId} (Requirement Id ${req.rgsId})` : requestId;
         const mandatory = req.skills.filter((s) => s.importance === "MANDATORY").map((s) => s.skill.name);
         const desired = req.skills.filter((s) => s.importance === "DESIRED").map((s) => s.skill.name);
+        const title = req.functionalRole || req.title;
         blocks.push({
           type: "requirement",
           requirement: {
-            id: req.id, rgsId: requestId, title: req.title, account: req.account, location: req.location,
+            id: req.id, rgsId: requestId, title, account: req.account, location: req.location,
             experience: fmtExp(req.minExperience, req.maxExperience), grade: req.grade, positions: req.positions,
             status: req.status, requirementStatus: sheetRequirementStatus(req.raw, req.status), priority: req.priority, mandatory, desired,
           },
         });
+        if (req.intelligence && typeof req.intelligence === "object") {
+          const intel = req.intelligence as { interpretation?: { executiveSummary?: string; staffingContext?: string } };
+          if (intel.interpretation?.executiveSummary) {
+            parts.push(`${label}: ${intel.interpretation.executiveSummary}`);
+            if (intel.interpretation.staffingContext) parts.push(`Staffing context: ${intel.interpretation.staffingContext.replace(/_/g, " ").toLowerCase()}.`);
+          }
+        }
         const askedForAvailable = /\b(available|unallocated|bench)\b/i.test(question);
         const who = askedForAvailable ? "available people" : "people";
         const live = await liveMatch(req.id, {}, 50, askedForAvailable ? ["BENCH"] : undefined);

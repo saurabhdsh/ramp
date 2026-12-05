@@ -182,11 +182,46 @@ export function RequirementsPage() {
 
 /* ── Detail / match workbench ─────────────────────────────────────── */
 
+type Intelligence = {
+  interpretation?: { executiveSummary?: string; staffingContext?: string; matchReady?: boolean };
+  role?: { recordedRole?: { value?: string | null }; functionalRole?: { value?: string | null; evidence?: string[] }; roleConflict?: boolean };
+  skills?: { hierarchy?: string[]; mandatory?: string[]; preferred?: string[]; primary?: string | null; serviceArea?: string | null };
+  experience?: {
+    structuredBand?: { value?: { min?: number | null; max?: number | null; raw?: string | null }; original?: string | null; conflict?: boolean };
+    narrativeMin?: { value?: number | null };
+    policyNote?: string;
+  };
+  location?: { workLocation?: { value?: string | null }; city?: { value?: string | null }; country?: { value?: string | null }; deliveryModel?: { value?: string | null }; branch?: { value?: string | null } };
+  lifecycle?: {
+    commercial?: { value?: string | null; original?: string | null; sourceColumn?: string | null };
+    demandStatus?: { value?: string | null; sourceColumn?: string | null };
+    demandConfirmation?: { value?: string | null };
+    demandFulfilment?: { value?: string | null };
+    resourceProposal?: { value?: string | null };
+    recruitment?: { value?: string | null };
+    allocation?: { value?: string | null };
+  };
+  proposals?: { resourceId?: string | null; resourceName?: string | null; proposalStatus?: string | null; recalled?: boolean }[];
+  quality?: { code: string; severity: string; message: string; columns: string[] }[];
+  ambiguities?: string[];
+};
+
 type RgsDetail = {
   id: string; rgsId: string; title: string; account: string | null; project: string | null; businessUnit: string | null; location: string | null;
   country: string | null; workMode: string | null; experience: string; grade: string | null; positions: number; filled: number; startDate: string | null;
   priority: string; status: string; description: string | null; mandatorySkillsRaw: string | null; desiredSkillsRaw: string | null;
   raw: Record<string, unknown> | null;
+  intelligence?: Intelligence | null;
+  functionalRole?: string | null;
+  recordedRole?: string | null;
+  demandStatus?: string | null;
+  confirmationStatus?: string | null;
+  commercialStatus?: string | null;
+  proposalStatus?: string | null;
+  recruitmentStatus?: string | null;
+  staffingContext?: string | null;
+  matchReady?: boolean;
+  needsReview?: boolean;
   skills: { skillId: string; importance: "MANDATORY" | "DESIRED"; source: string; skill: { name: string } }[];
   pipeline: { id: string; stage: Stage; notes: string | null; updatedAt: string; profile: { id: string; employeeId: string; name: string; grade: string | null }; owner: { name: string } | null }[];
   importBatch: { fileName: string; createdAt: string } | null;
@@ -195,7 +230,7 @@ type MatchSop = {
   location: string; grade: string; gradeBands: number; experience: string; experienceYears: number;
   mandatoryDirectOnly: boolean; minProficiency: number | null; pool: string;
 };
-type Matches = { poolSize: number; mappable: number; counts: Record<Tier, number>; items: MatchItem[]; config: { weights: Record<string, number>; sop?: MatchSop } };
+type Matches = { poolSize: number; mappable: number; counts: Record<Tier, number>; items: MatchItem[]; config: { weights: Record<string, number>; sop?: MatchSop }; staffingContext?: string | null };
 
 function criteriaLine(sop?: MatchSop | null) {
   if (!sop) return null;
@@ -258,6 +293,37 @@ function SkillSourceCard({
 function Breakdown({ m }: { m: MatchItem }) {
   return (
     <div className="grid gap-6 bg-[var(--bg-raised)] px-6 py-5 lg:grid-cols-2">
+      {m.fit && (
+        <div className="lg:col-span-2 rounded-xl border border-[var(--line)] bg-white p-4">
+          <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--ink-muted)]">Fit vs fulfilment</div>
+          <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6 text-[12px]">
+            {[
+              ["Technical", m.fit.technicalFit],
+              ["Functional role", m.fit.functionalRoleFit],
+              ["Experience", m.fit.experienceAlignment],
+              ["Location", m.fit.locationDeliveryAlignment],
+              ["Availability", m.fit.availabilityFulfilment],
+              ["Evidence", m.fit.evidenceCompleteness],
+            ].map(([label, value]) => (
+              <div key={label}>
+                <div className="text-[var(--ink-muted)]">{label}</div>
+                <div className="tabular font-semibold">{value}%</div>
+              </div>
+            ))}
+          </div>
+          {m.fit.mandatoryGaps.length > 0 && (
+            <p className="mt-2 text-[12px] text-red-700">Mandatory gaps (not compensated by similarity): {m.fit.mandatoryGaps.join(", ")}</p>
+          )}
+          <p className="mt-2 text-[12px] text-[var(--ink-muted)]">{m.fit.rankReason}</p>
+          {m.fit.verify.length > 0 && (
+            <ul className="mt-2 list-disc pl-4 text-[12px] text-amber-700">
+              {m.fit.verify.map((v) => (
+                <li key={v}>{v}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       <div>
         <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--ink-muted)]">Why this score</div>
         <div className="space-y-2">
@@ -457,6 +523,92 @@ export function RequirementDetailPage() {
             <Sparkles size={12} /> Recommendation
           </div>
           {explain.data.recommendation}
+        </div>
+      )}
+
+      {(r.intelligence?.interpretation?.executiveSummary || r.functionalRole || r.staffingContext) && (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Card title="Executive interpretation">
+            <p className="text-[13px] leading-relaxed text-[var(--ink)]">
+              {r.intelligence?.interpretation?.executiveSummary ??
+                `${r.account ?? "Client"} needs ${r.functionalRole || r.title}${r.location ? ` in ${r.location}` : ""}.`}
+            </p>
+            {(r.staffingContext || r.intelligence?.interpretation?.staffingContext) && (
+              <p className="mt-3 text-[12px] text-[var(--ink-muted)]">
+                Staffing context:{" "}
+                <span className="font-medium text-[var(--ink)]">
+                  {(r.staffingContext || r.intelligence?.interpretation?.staffingContext || "").replace(/_/g, " ")}
+                </span>
+                {r.needsReview ? " · flagged for review" : ""}
+                {r.matchReady ? " · ready for talent matching" : ""}
+              </p>
+            )}
+          </Card>
+          <Card title="Requirement intelligence">
+            <dl className="grid grid-cols-[140px_1fr] gap-x-3 gap-y-2 text-[12px]">
+              {[
+                ["Recorded role", r.recordedRole || r.intelligence?.role?.recordedRole?.value],
+                ["Functional role", r.functionalRole || r.intelligence?.role?.functionalRole?.value],
+                ["Skill hierarchy", (r.intelligence?.skills?.hierarchy ?? []).join(" → ") || null],
+                ["Primary skill", r.intelligence?.skills?.primary],
+                ["Service area", r.intelligence?.skills?.serviceArea],
+                ["Experience band", r.intelligence?.experience?.structuredBand?.original],
+                ["Narrative experience", r.intelligence?.experience?.narrativeMin?.value != null ? `${r.intelligence.experience.narrativeMin.value}+ yrs` : null],
+                ["Location", r.intelligence?.location?.workLocation?.value || r.location],
+                ["Delivery", r.intelligence?.location?.deliveryModel?.value || r.workMode],
+              ].map(([k, v]) => (
+                <Fragment key={k}>
+                  <dt className="text-[var(--ink-muted)]">{k}</dt>
+                  <dd>{v || "—"}</dd>
+                </Fragment>
+              ))}
+            </dl>
+          </Card>
+          <Card title="Independent lifecycle states">
+            <dl className="grid grid-cols-[140px_1fr] gap-x-3 gap-y-2 text-[12px]">
+              {[
+                ["Commercial", r.commercialStatus || r.intelligence?.lifecycle?.commercial?.value],
+                ["Demand status", r.demandStatus || r.intelligence?.lifecycle?.demandStatus?.value],
+                ["Confirmation", r.confirmationStatus || r.intelligence?.lifecycle?.demandConfirmation?.value],
+                ["Fulfilment", r.intelligence?.lifecycle?.demandFulfilment?.value],
+                ["Resource proposal", r.proposalStatus || r.intelligence?.lifecycle?.resourceProposal?.value],
+                ["Recruitment", r.recruitmentStatus || r.intelligence?.lifecycle?.recruitment?.value],
+                ["Allocation", r.intelligence?.lifecycle?.allocation?.value],
+              ].map(([k, v]) => (
+                <Fragment key={k}>
+                  <dt className="text-[var(--ink-muted)]">{k}</dt>
+                  <dd>{v || "—"}</dd>
+                </Fragment>
+              ))}
+            </dl>
+            {(r.intelligence?.proposals?.length ?? 0) > 0 && (
+              <p className="mt-3 text-[12px] text-[var(--ink-muted)]">
+                Associated proposal: {r.intelligence!.proposals![0].resourceName || "—"}
+                {r.intelligence!.proposals![0].resourceId ? ` (${r.intelligence!.proposals![0].resourceId})` : ""}
+                {r.intelligence!.proposals![0].recalled ? " · recalled" : ""}
+              </p>
+            )}
+          </Card>
+          <Card title="Data quality & evidence">
+            {(r.intelligence?.quality?.length ?? 0) > 0 ? (
+              <ul className="space-y-2 text-[12px]">
+                {r.intelligence!.quality!.map((q) => (
+                  <li key={q.code + q.message} className={q.severity === "error" ? "text-red-700" : q.severity === "warning" ? "text-amber-700" : "text-[var(--ink-muted)]"}>
+                    <span className="font-medium">{q.code}</span> — {q.message}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-[12px] text-[var(--ink-muted)]">No data-quality findings.</p>
+            )}
+            {(r.intelligence?.ambiguities?.length ?? 0) > 0 && (
+              <ul className="mt-3 space-y-1 text-[11px] text-[var(--ink-faint)]">
+                {r.intelligence!.ambiguities!.slice(0, 6).map((a) => (
+                  <li key={a}>{a}</li>
+                ))}
+              </ul>
+            )}
+          </Card>
         </div>
       )}
 

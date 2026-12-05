@@ -1,0 +1,13 @@
+export { DICTIONARY_VERSION, SEMANTIC_DICTIONARY, allDictionaryEntries, dictionaryCoverage, lookupColumn } from "./dictionary.js";
+export { generateIntelligenceAudit } from "./audit.js";
+export { sourceFingerprint } from "./fingerprint.js";
+export { interpretRequirement, mergeRowIntelligences, sheetRecord } from "./interpret.js";
+export { interpretLifecycle, operationalStatusFromLifecycle, staffingContextFrom } from "./lifecycle.js";
+export { interpretRoles } from "./roles.js";
+export { interpretSkills, RELATED_NON_EQUIVALENT } from "./skills.js";
+export { interpretExperience, experienceMatchBounds } from "./experience.js";
+export { persistRequirementIntelligence, persistIntelligenceForQuarter } from "./persist.js";
+export { applyIntelligenceToRequirementInput, explainMatchAgainstIntelligence } from "./matching.js";
+export { parseLifecycleAsk, lifecycleWhere, hasLifecycleSignal } from "./askPrimitives.js";
+export { alignTalentSkillText, profileLooksLikeAutomationSpecialist } from "./talentAlign.js";
+export { NORMALIZATION_VERSION, type RequirementIntelligence, type InterpretedRequirement, type StaffingContext } from "./types.js";
