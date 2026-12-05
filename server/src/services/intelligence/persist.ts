@@ -94,19 +94,33 @@ export async function persistRequirementIntelligence(
   };
 }
 
-export async function persistIntelligenceForQuarter(quarterId: string, opts: { force?: boolean } = {}) {
+export async function persistIntelligenceForQuarter(
+  quarterId: string,
+  opts: { force?: boolean; onProgress?: (p: { done: number; total: number }) => void | Promise<void> } = {},
+) {
   const rows = await prisma.requirement.findMany({ where: { quarterId }, select: { id: true } });
   let processed = 0;
   let skipped = 0;
   let matchReady = 0;
   let needsReview = 0;
-  for (const row of rows) {
+  const total = rows.length;
+  const progressEvery = total > 200 ? 10 : total > 50 ? 5 : 1;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
     const r = await persistRequirementIntelligence(row.id, opts);
     if (!r) continue;
     if (r.skipped) skipped += 1;
     else processed += 1;
     if (r.matchReady) matchReady += 1;
     if (r.needsReview) needsReview += 1;
+    const done = i + 1;
+    if (done === total || done % progressEvery === 0) {
+      try {
+        await opts.onProgress?.({ done, total });
+      } catch {
+        /* ignore */
+      }
+    }
   }
   return { total: rows.length, processed, skipped, matchReady, needsReview };
 }

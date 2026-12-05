@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { FileSpreadsheet, Upload } from "lucide-react";
-import { api, downloadFile } from "../lib/api";
+import { api, commitImportWithProgress, downloadFile, type ImportStreamProgress } from "../lib/api";
 import { useAuth } from "../stores/auth";
 import type { Tier } from "../lib/types";
 import {
@@ -303,6 +303,7 @@ function ImportWizard({ kind, quarterId, quarterLabel, onDone }: { kind: "RGS" |
   const [mapping, setMapping] = useState<Record<string, number | null>>({});
   const [sheet, setSheet] = useState<string | undefined>();
   const [result, setResult] = useState<ImportResult | null>(null);
+  const [progress, setProgress] = useState<ImportStreamProgress | null>(null);
 
   const doPreview = useMutation({
     mutationFn: async (args: { f: File; sheetName?: string }) => {
@@ -317,6 +318,7 @@ function ImportWizard({ kind, quarterId, quarterLabel, onDone }: { kind: "RGS" |
       setMapping(p.mapping);
       setSheet(p.sheetName);
       setResult(null);
+      setProgress(null);
     },
   });
   const commit = useMutation({
@@ -328,11 +330,24 @@ function ImportWizard({ kind, quarterId, quarterLabel, onDone }: { kind: "RGS" |
       if (sheet) fd.append("sheetName", sheet);
       if (quarterId) fd.append("quarterId", quarterId);
       fd.append("replaceMode", "true");
-      return api<ImportResult>("/api/imports/commit", { method: "POST", body: fd });
+      setProgress({
+        phase: "reading",
+        done: 0,
+        total: preview?.totalRows ?? 0,
+        inserted: 0,
+        updated: 0,
+        failed: 0,
+        message: "Starting import…",
+      });
+      return commitImportWithProgress<ImportResult>(fd, setProgress);
     },
     onSuccess: (r) => {
+      setProgress(null);
       setResult(r);
       onDone();
+    },
+    onError: () => {
+      setProgress(null);
     },
   });
   const pick = (f: File | undefined) => {
@@ -500,18 +515,45 @@ function ImportWizard({ kind, quarterId, quarterLabel, onDone }: { kind: "RGS" |
           {missing.length > 0 && <div className="text-[12px] text-red-600">Map the required column(s): {missing.map((m) => m.label).join(", ")}</div>}
           <div className="flex gap-2">
             <Button onClick={() => commit.mutate()} disabled={commit.isPending || missing.length > 0}>
-              {commit.isPending ? "Importing & matching…" : `Import ${preview.totalRows} rows`}
+              {commit.isPending ? "Importing & patching…" : `Import ${preview.totalRows} rows`}
             </Button>
             <Button
               variant="ghost"
+              disabled={commit.isPending}
               onClick={() => {
                 setPreview(null);
                 setFile(null);
+                setProgress(null);
               }}
             >
               Cancel
             </Button>
           </div>
+          {commit.isPending && progress && (
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--bg-raised)] px-3 py-3">
+              <div className="flex items-baseline justify-between gap-3 text-[12px] text-[var(--ink-muted)]">
+                <span>{progress.message || "Importing…"}</span>
+                <span className="tabular shrink-0 font-medium text-[var(--ink-faint)]">
+                  {progress.total > 0 ? `${progress.done.toLocaleString()} / ${progress.total.toLocaleString()}` : "…"}
+                </span>
+              </div>
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--line-soft)]">
+                <div
+                  className="h-full rounded-full bg-[var(--ink-faint)] transition-[width] duration-300 ease-out"
+                  style={{
+                    width: `${progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : progress.phase === "reading" ? 8 : 40}%`,
+                  }}
+                />
+              </div>
+              {(progress.inserted > 0 || progress.updated > 0 || progress.failed > 0) && (
+                <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-[var(--ink-faint)]">
+                  <span>Inserted {progress.inserted.toLocaleString()}</span>
+                  <span>Updated {progress.updated.toLocaleString()}</span>
+                  {progress.failed > 0 && <span>Failed {progress.failed.toLocaleString()}</span>}
+                </div>
+              )}
+            </div>
+          )}
           {commit.error && <ErrorState error={commit.error} />}
         </div>
       )}

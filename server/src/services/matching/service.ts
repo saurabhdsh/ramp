@@ -161,7 +161,11 @@ export async function liveMatch(requirementId: string, overrides: Partial<MatchC
 }
 
 /** Recompute and persist the top-N for active requirements. Called after every import. */
-export async function rematch(requirementIds?: string[], quarterId = activeQuarterId()) {
+export async function rematch(
+  requirementIds?: string[],
+  quarterId = activeQuarterId(),
+  onProgress?: (p: { done: number; total: number }) => void | Promise<void>,
+) {
   const t0 = Date.now();
   const cfg = await getMatchConfig();
   const [pool, index] = await Promise.all([loadPool(true, quarterId), getSkillIndex(true)]);
@@ -173,7 +177,10 @@ export async function rematch(requirementIds?: string[], quarterId = activeQuart
     include: { skills: true },
   });
   let written = 0;
-  for (const r of reqs) {
+  const total = reqs.length;
+  const progressEvery = total > 200 ? 10 : total > 50 ? 5 : 1;
+  for (let i = 0; i < reqs.length; i++) {
+    const r = reqs[i];
     const country = countryForStaffing(r.workMode, r.location, r.country);
     if (country && country !== r.country) {
       r.country = country;
@@ -200,6 +207,14 @@ export async function rematch(requirementIds?: string[], quarterId = activeQuart
       }),
     ]);
     written += top.length;
+    const done = i + 1;
+    if (done === total || done % progressEvery === 0) {
+      try {
+        await onProgress?.({ done, total });
+      } catch {
+        /* ignore */
+      }
+    }
   }
   logger.info("rematch complete", { requirements: reqs.length, written, ms: Date.now() - t0 });
   return { requirements: reqs.length, matches: written, ms: Date.now() - t0 };

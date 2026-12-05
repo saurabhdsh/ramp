@@ -55,6 +55,81 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return res.json();
 }
 
+export type ImportStreamProgress = {
+  phase: "reading" | "importing" | "intelligence" | "matching" | "done";
+  done: number;
+  total: number;
+  inserted: number;
+  updated: number;
+  failed: number;
+  message: string;
+};
+
+/** POST /api/imports/commit with NDJSON progress lines. */
+export async function commitImportWithProgress<T>(
+  body: FormData,
+  onProgress: (p: ImportStreamProgress) => void,
+): Promise<T> {
+  const res = await authedFetch("/api/imports/commit?stream=1", {
+    method: "POST",
+    body,
+    headers: { Accept: "application/x-ndjson" },
+  });
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}));
+    throw new ApiError((errBody as { error?: string }).error || res.statusText, res.status, (errBody as { code?: string }).code);
+  }
+  if (!res.body) throw new ApiError("No response body from import", 500);
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let result: T | undefined;
+  let streamError: ApiError | undefined;
+
+  const handleLine = (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let msg: { type?: string; result?: T; error?: string; code?: string } & Partial<ImportStreamProgress>;
+    try {
+      msg = JSON.parse(trimmed);
+    } catch {
+      return;
+    }
+    if (msg.type === "progress") {
+      onProgress({
+        phase: (msg.phase as ImportStreamProgress["phase"]) || "importing",
+        done: msg.done ?? 0,
+        total: msg.total ?? 0,
+        inserted: msg.inserted ?? 0,
+        updated: msg.updated ?? 0,
+        failed: msg.failed ?? 0,
+        message: msg.message || "",
+      });
+    } else if (msg.type === "done" && msg.result !== undefined) {
+      result = msg.result;
+    } else if (msg.type === "error") {
+      streamError = new ApiError(msg.error || "Import failed", 500, msg.code);
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (value) {
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split("\n");
+      buffer = parts.pop() ?? "";
+      for (const line of parts) handleLine(line);
+    }
+    if (done) break;
+  }
+  if (buffer.trim()) handleLine(buffer);
+
+  if (streamError) throw streamError;
+  if (result === undefined) throw new ApiError("Import finished without a result", 500);
+  return result;
+}
+
 export async function downloadFile(path: string, fallbackName: string) {
   const res = await authedFetch(path);
   if (!res.ok) {

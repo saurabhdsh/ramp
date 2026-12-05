@@ -232,6 +232,18 @@ async function commitProfileRow(
   return existing ? "updated" : "inserted";
 }
 
+export type ImportProgressPhase = "reading" | "importing" | "intelligence" | "matching" | "done";
+
+export type ImportProgress = {
+  phase: ImportProgressPhase;
+  done: number;
+  total: number;
+  inserted: number;
+  updated: number;
+  failed: number;
+  message: string;
+};
+
 export async function commitImport(opts: {
   kind: ImportKind;
   buffer: Buffer;
@@ -242,7 +254,17 @@ export async function commitImport(opts: {
   replaceMode?: boolean;
   actorId?: string;
   quarterId?: string;
+  onProgress?: (p: ImportProgress) => void | Promise<void>;
 }) {
+  const report = async (p: ImportProgress) => {
+    try {
+      await opts.onProgress?.(p);
+    } catch {
+      /* progress must not fail the import */
+    }
+  };
+
+  await report({ phase: "reading", done: 0, total: 0, inserted: 0, updated: 0, failed: 0, message: "Reading workbook…" });
   const defs = defsFor(opts.kind);
   const grid = await readGrid(opts.buffer, opts.fileName, defs, opts.sheetName);
   const mapping = { ...autoMap(grid.headers, defs), ...(opts.mapping ?? {}) };
@@ -253,6 +275,7 @@ export async function commitImport(opts: {
   const { activeQuarterId } = await import("../quarters/context.js");
   const quarter = opts.quarterId ? await requireQuarter(opts.quarterId) : await resolveQuarter(activeQuarterId());
   const quarterId = quarter.id;
+  const total = grid.rows.length;
 
   const batch = await prisma.importBatch.create({
     data: {
@@ -261,7 +284,7 @@ export async function commitImport(opts: {
       fileName: opts.fileName,
       sheetName: grid.sheetName,
       status: "PROCESSING",
-      totalRows: grid.rows.length,
+      totalRows: total,
       mapping: mapping as Prisma.InputJsonValue,
       createdById: opts.actorId,
     },
@@ -273,6 +296,17 @@ export async function commitImport(opts: {
   let updated = 0;
   const seenKeys = new Set<string>();
   const keyField = opts.kind === "RGS" ? "rgsId" : "employeeId";
+  const progressEvery = total > 2000 ? 25 : total > 500 ? 10 : 5;
+
+  await report({
+    phase: "importing",
+    done: 0,
+    total,
+    inserted: 0,
+    updated: 0,
+    failed: 0,
+    message: `Importing 0 of ${total} rows…`,
+  });
 
   for (let i = 0; i < grid.rows.length; i++) {
     const row = grid.rows[i];
@@ -291,6 +325,24 @@ export async function commitImport(opts: {
       else updated++;
     } catch (err) {
       errors.push({ row: excelRow, key, message: err instanceof Error ? err.message : String(err) });
+    }
+
+    const done = i + 1;
+    const failedSoFar = errors.filter((e) => !e.message.startsWith("Duplicate")).length;
+    if (done === total || done % progressEvery === 0) {
+      await prisma.importBatch.update({
+        where: { id: batch.id },
+        data: { inserted, updated, failed: failedSoFar, newSkills: ctx.newSkills },
+      }).catch(() => undefined);
+      await report({
+        phase: "importing",
+        done,
+        total,
+        inserted,
+        updated,
+        failed: failedSoFar,
+        message: `Importing ${done} of ${total} rows…`,
+      });
     }
   }
 
@@ -320,9 +372,31 @@ export async function commitImport(opts: {
 
   let intelligence: { total: number; processed: number; skipped: number; matchReady: number; needsReview: number } | null = null;
   if (opts.kind === "RGS" && loaded) {
+    await report({
+      phase: "intelligence",
+      done: 0,
+      total,
+      inserted,
+      updated,
+      failed,
+      message: "Building requirement intelligence…",
+    });
     try {
       const { persistIntelligenceForQuarter } = await import("../intelligence/persist.js");
-      intelligence = await persistIntelligenceForQuarter(quarterId, { force: true });
+      intelligence = await persistIntelligenceForQuarter(quarterId, {
+        force: true,
+        onProgress: async ({ done: d, total: t }) => {
+          await report({
+            phase: "intelligence",
+            done: d,
+            total: t,
+            inserted,
+            updated,
+            failed,
+            message: `Requirement intelligence ${d} of ${t}…`,
+          });
+        },
+      });
       logger.info("requirement intelligence persisted", intelligence);
     } catch (err) {
       logger.error("requirement intelligence failed", { err: String(err) });
@@ -342,10 +416,41 @@ export async function commitImport(opts: {
     },
   });
 
+  await report({
+    phase: "matching",
+    done: 0,
+    total: 0,
+    inserted,
+    updated,
+    failed,
+    message: "Matching talent to requirements…",
+  });
+
   // refresh materialised matches: pool change affects every RGS
-  const rm = await rematch(undefined, quarterId).catch((err) => {
+  const rm = await rematch(undefined, quarterId, async ({ done: d, total: t }) => {
+    await report({
+      phase: "matching",
+      done: d,
+      total: t,
+      inserted,
+      updated,
+      failed,
+      message: `Matching ${d} of ${t} requirements…`,
+    });
+  }).catch((err) => {
     logger.error("rematch after import failed", { err: String(err) });
     return null;
   });
+
+  await report({
+    phase: "done",
+    done: total,
+    total,
+    inserted,
+    updated,
+    failed,
+    message: "Import complete",
+  });
+
   return { batch: done, deactivated, closed, rematch: rm, intelligence };
 }

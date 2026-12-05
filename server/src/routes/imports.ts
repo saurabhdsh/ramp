@@ -42,6 +42,52 @@ importsRouter.post(
         throw badRequest("mapping must be JSON");
       }
     }
+
+    const stream = req.query.stream === "1" || String(req.headers.accept || "").includes("application/x-ndjson");
+    if (stream) {
+      res.status(200);
+      res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+      res.setHeader("Cache-Control", "no-cache, no-transform");
+      res.setHeader("X-Accel-Buffering", "no");
+      res.flushHeaders?.();
+      const write = (obj: unknown) => {
+        if (res.writableEnded) return;
+        res.write(`${JSON.stringify(obj)}\n`);
+        const flushable = res as typeof res & { flush?: () => void };
+        flushable.flush?.();
+      };
+      try {
+        const result = await commitImport({
+          kind,
+          buffer: req.file.buffer,
+          fileName: req.file.originalname,
+          sheetName: req.body.sheetName || undefined,
+          mapping,
+          replaceMode: req.body.replaceMode === "true",
+          actorId: req.user!.id,
+          quarterId: String(req.body.quarterId || activeQuarterId() || ""),
+          onProgress: (p) => write({ type: "progress", ...p }),
+        });
+        await audit(req.user!.id, "import.commit", "ImportBatch", result.batch.id, {
+          kind,
+          file: req.file.originalname,
+          inserted: result.batch.inserted,
+          updated: result.batch.updated,
+          failed: result.batch.failed,
+        });
+        write({ type: "done", result });
+        res.end();
+      } catch (err) {
+        write({
+          type: "error",
+          error: err instanceof Error ? err.message : String(err),
+          code: (err as { code?: string })?.code,
+        });
+        res.end();
+      }
+      return;
+    }
+
     const result = await commitImport({
       kind,
       buffer: req.file.buffer,
