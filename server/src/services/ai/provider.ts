@@ -72,7 +72,7 @@ export async function complete(system: string, user: string, opts: { maxTokens?:
   anthropic ??= new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, timeout: env.AI_TIMEOUT_MS });
   const res = await anthropic.messages.create({
     model: env.ANTHROPIC_MODEL,
-    max_tokens: maxTokens,
+    max_tokens: requested,
     temperature: 0.2,
     system,
     messages: [{ role: "user", content: user }],
