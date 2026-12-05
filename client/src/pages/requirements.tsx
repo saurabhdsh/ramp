@@ -471,7 +471,11 @@ export function RequirementDetailPage() {
     placeholderData: (prev) => prev,
   });
   const explain = useMutation({
-    mutationFn: () => api<{ available: boolean; items: { employeeId: string; rationale: string }[]; recommendation: string | null }>(`/api/requirements/${rid}/explain`, { method: "POST" }),
+    mutationFn: () =>
+      api<{ available: boolean; reason?: string; items: { employeeId: string; rationale: string }[]; recommendation: string | null }>(
+        `/api/requirements/${rid}/explain`,
+        { method: "POST" },
+      ),
   });
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["rgs", id] });
@@ -577,7 +581,11 @@ export function RequirementDetailPage() {
 
       {explain.data && !explain.data.available && (
         <div className="rounded-xl border border-[var(--line)] bg-[var(--bg-raised)] p-3 text-[12px] text-[var(--ink-muted)]">
-          No AI provider is configured, so rationale is not available. Every score below is already fully explained by the matching engine.
+          {explain.data.reason === "not_configured"
+            ? "No AI provider is configured, so rationale is not available. Every score below is already fully explained by the matching engine."
+            : explain.data.reason === "no_candidates"
+              ? "No ranked candidates to explain yet. Rematch this RGS, then try AI rationale again."
+              : "Azure OpenAI is configured, but rationale could not be generated for this shortlist (empty or invalid model reply). Scores below are still from the matching engine — try again in a moment."}
         </div>
       )}
       {explain.data?.recommendation && (

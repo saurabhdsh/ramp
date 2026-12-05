@@ -25,32 +25,44 @@ function samplingLocked(model: string) {
 
 export async function complete(system: string, user: string, opts: { maxTokens?: number; json?: boolean } = {}): Promise<Completion> {
   if (!aiEnabled()) throw new Error("AI provider not configured");
-  const maxTokens = opts.maxTokens ?? env.AI_MAX_TOKENS;
+  const requested = opts.maxTokens ?? env.AI_MAX_TOKENS;
   if (env.AI_PROVIDER === "openai" || env.AI_PROVIDER === "azure") {
     const model = env.AI_PROVIDER === "azure" ? env.AZURE_OPENAI_DEPLOYMENT : env.OPENAI_MODEL;
     const baseURL = env.AI_PROVIDER === "azure" ? azureOpenAIBase() : env.OPENAI_BASE_URL || "https://api.openai.com/v1";
     const apiKey = env.AI_PROVIDER === "azure" ? env.AZURE_OPENAI_API_KEY : env.OPENAI_API_KEY;
     openai ??= new OpenAI({ apiKey, baseURL, timeout: env.AI_TIMEOUT_MS });
     const locked = samplingLocked(model);
+    // gpt-5 / o-series spend completion budget on reasoning first; keep headroom for the visible answer.
+    const maxTokens = locked ? Math.max(requested, 4000) : requested;
     const messages = [
       { role: "system" as const, content: system },
       { role: "user" as const, content: user },
     ];
-    let res;
-    try {
-      res = await openai.chat.completions.create({
+    const create = (tokens: number, withJson: boolean) =>
+      openai!.chat.completions.create({
         model,
         messages,
-        ...(locked ? { max_completion_tokens: maxTokens } : { temperature: opts.json ? 0 : 0.1, max_completion_tokens: maxTokens }),
-        ...(opts.json ? { response_format: { type: "json_object" as const } } : {}),
+        ...(locked ? { max_completion_tokens: tokens } : { temperature: opts.json ? 0 : 0.1, max_completion_tokens: tokens }),
+        ...(withJson && opts.json ? { response_format: { type: "json_object" as const } } : {}),
       });
+    let res;
+    try {
+      res = await create(maxTokens, true);
     } catch (err) {
       const status = (err as { status?: number }).status;
       if (status !== 400) throw err;
-      res = await openai.chat.completions.create({ model, messages, max_completion_tokens: maxTokens });
+      res = await create(maxTokens, false);
+    }
+    let text = res.choices[0]?.message?.content ?? "";
+    if (!text.trim() && locked && maxTokens < 8000) {
+      res = await create(8000, Boolean(opts.json));
+      text = res.choices[0]?.message?.content ?? "";
+    }
+    if (!text.trim()) {
+      throw new Error(`Empty completion from ${model} (finish_reason=${res.choices[0]?.finish_reason ?? "unknown"})`);
     }
     return {
-      text: res.choices[0]?.message?.content ?? "",
+      text,
       inputTokens: res.usage?.prompt_tokens ?? 0,
       outputTokens: res.usage?.completion_tokens ?? 0,
       provider: env.AI_PROVIDER,

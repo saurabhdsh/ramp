@@ -264,8 +264,10 @@ requirementsRouter.post(
         return { employeeId: p.employeeId, name: p.name, score: o.score, tier: o.tier, matched: o.matched, partial: o.partial, gaps: o.gaps, flags: o.flags, experience: p.totalExperience, grade: p.grade, location: p.location, status: p.status };
       }),
     );
-    if (!out) return res.json({ available: false, items: [], recommendation: null });
-    res.json({ available: true, ...out });
+    if (!out.available) {
+      return res.json({ available: false, reason: out.reason, items: [], recommendation: null });
+    }
+    res.json({ available: true, items: out.items, recommendation: out.recommendation });
   }),
 );
 
