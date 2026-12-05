@@ -539,9 +539,9 @@ export function RequirementDetailPage() {
       {matches.data && (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <MetricCard
-            label="Can be mapped"
+            label="Staffable fits"
             value={matches.data.mappable}
-            hint={`of ${matches.data.poolSize} in the talent pool`}
+            hint={`${(matches.data.eligibleSize ?? matches.data.poolSize).toLocaleString()} eligible · ${matches.data.poolSize.toLocaleString()} in pool (fits ≠ pool size)`}
             tone={matches.data.mappable > 0 ? "good" : "bad"}
           />
           <MetricCard label="Exact fit" value={counts?.EXACT ?? 0} hint="Every mandatory skill, experience and availability" tone="good" />
