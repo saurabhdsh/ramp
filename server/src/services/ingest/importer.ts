@@ -30,15 +30,34 @@ export type RowError = { row: number; key?: string; message: string };
 
 const defsFor = (kind: ImportKind): FieldDef[] => (kind === "RGS" ? RGS_FIELDS : POOL_FIELDS);
 
+/** Rows that have the sheet's primary key (RGS ID / Employee ID). Junk / spacer rows do not count. */
+function rowsWithKey(grid: SheetGrid, mapping: Mapping, kind: ImportKind): { rows: CellValue[][]; rowNumbers: number[]; skipped: number } {
+  const keyField = kind === "RGS" ? "rgsId" : "employeeId";
+  const col = mapping[keyField];
+  if (col === null || col === undefined) {
+    return { rows: grid.rows, rowNumbers: grid.rowNumbers, skipped: 0 };
+  }
+  const rows: CellValue[][] = [];
+  const rowNumbers: number[] = [];
+  for (let i = 0; i < grid.rows.length; i++) {
+    const key = asText(grid.rows[i][col])?.replace(/\.0$/, "");
+    if (!key) continue;
+    rows.push(grid.rows[i]);
+    rowNumbers.push(grid.rowNumbers[i] ?? grid.headerRow + 1 + i);
+  }
+  return { rows, rowNumbers, skipped: grid.rows.length - rows.length };
+}
+
 export async function previewImport(kind: ImportKind, buffer: Buffer, fileName: string, sheetName?: string) {
   const defs = defsFor(kind);
   const grid = await readGrid(buffer, fileName, defs, sheetName);
   const mapping = autoMap(grid.headers, defs);
   const missing = defs.filter((d) => d.required && mapping[d.field] === null).map((d) => d.label);
+  const keyed = rowsWithKey(grid, mapping, kind);
   const index = await getSkillIndex();
   const skillCols = kind === "RGS" ? ["primarySkill", "mandatorySkills", "desiredSkills"] : ["primarySkill", "secondarySkills", "skills"];
   const unknownSkills = new Map<string, number>();
-  for (const row of grid.rows) {
+  for (const row of keyed.rows) {
     for (const f of skillCols) {
       const col = mapping[f];
       if (col === null || col === undefined) continue;
@@ -51,8 +70,9 @@ export async function previewImport(kind: ImportKind, buffer: Buffer, fileName: 
     sheetNames: grid.sheetNames,
     headerRow: grid.headerRow,
     headers: grid.headers,
-    totalRows: grid.rows.length,
-    sample: grid.rows.slice(0, 8).map((r) => r.map((c) => (c instanceof Date ? c.toISOString().slice(0, 10) : c))),
+    totalRows: keyed.rows.length,
+    skippedEmptyRows: keyed.skipped,
+    sample: keyed.rows.slice(0, 8).map((r) => r.map((c) => (c instanceof Date ? c.toISOString().slice(0, 10) : c))),
     fields: defs.map((d) => ({ field: d.field, label: d.label, required: Boolean(d.required) })),
     mapping,
     missingRequired: missing,
@@ -266,10 +286,13 @@ export async function commitImport(opts: {
 
   await report({ phase: "reading", done: 0, total: 0, inserted: 0, updated: 0, failed: 0, message: "Reading workbook…" });
   const defs = defsFor(opts.kind);
-  const grid = await readGrid(opts.buffer, opts.fileName, defs, opts.sheetName);
-  const mapping = { ...autoMap(grid.headers, defs), ...(opts.mapping ?? {}) };
+  const gridFull = await readGrid(opts.buffer, opts.fileName, defs, opts.sheetName);
+  const mapping = { ...autoMap(gridFull.headers, defs), ...(opts.mapping ?? {}) };
   const missing = defs.filter((d) => d.required && (mapping[d.field] === null || mapping[d.field] === undefined));
   if (missing.length) throw badRequest(`Map the required column(s): ${missing.map((m) => m.label).join(", ")}`);
+
+  const keyed = rowsWithKey(gridFull, mapping, opts.kind);
+  const grid: SheetGrid = { ...gridFull, rows: keyed.rows, rowNumbers: keyed.rowNumbers };
 
   const { requireQuarter, resolveQuarter } = await import("../quarters/service.js");
   const { activeQuarterId } = await import("../quarters/context.js");
@@ -297,6 +320,7 @@ export async function commitImport(opts: {
   const seenKeys = new Set<string>();
   const keyField = opts.kind === "RGS" ? "rgsId" : "employeeId";
   const progressEvery = total > 2000 ? 25 : total > 500 ? 10 : 5;
+  const rowNoun = opts.kind === "RGS" ? "requirements" : "people";
 
   await report({
     phase: "importing",
@@ -305,7 +329,7 @@ export async function commitImport(opts: {
     inserted: 0,
     updated: 0,
     failed: 0,
-    message: `Importing 0 of ${total} rows…`,
+    message: `Importing 0 of ${total} ${rowNoun}…`,
   });
 
   for (let i = 0; i < grid.rows.length; i++) {
@@ -341,7 +365,7 @@ export async function commitImport(opts: {
         inserted,
         updated,
         failed: failedSoFar,
-        message: `Importing ${done} of ${total} rows…`,
+        message: `Importing ${done} of ${total} ${rowNoun}…`,
       });
     }
   }
@@ -372,19 +396,21 @@ export async function commitImport(opts: {
 
   let intelligence: { total: number; processed: number; skipped: number; matchReady: number; needsReview: number } | null = null;
   if (opts.kind === "RGS" && loaded) {
+    const rgsIds = [...seenKeys];
     await report({
       phase: "intelligence",
       done: 0,
-      total,
+      total: rgsIds.length,
       inserted,
       updated,
       failed,
-      message: "Building requirement intelligence…",
+      message: `Understanding ${rgsIds.length} imported requirements…`,
     });
     try {
       const { persistIntelligenceForQuarter } = await import("../intelligence/persist.js");
       intelligence = await persistIntelligenceForQuarter(quarterId, {
         force: true,
+        rgsIds,
         onProgress: async ({ done: d, total: t }) => {
           await report({
             phase: "intelligence",
@@ -393,7 +419,7 @@ export async function commitImport(opts: {
             inserted,
             updated,
             failed,
-            message: `Requirement intelligence ${d} of ${t}…`,
+            message: `Understanding requirements ${d} of ${t}…`,
           });
         },
       });
@@ -416,31 +442,47 @@ export async function commitImport(opts: {
     },
   });
 
-  await report({
-    phase: "matching",
-    done: 0,
-    total: 0,
-    inserted,
-    updated,
-    failed,
-    message: "Matching talent to requirements…",
-  });
+  const poolCount = await prisma.profile.count({ where: { quarterId, isActive: true } });
+  let rm: { requirements: number; matches: number; ms: number } | null = null;
 
-  // refresh materialised matches: pool change affects every RGS
-  const rm = await rematch(undefined, quarterId, async ({ done: d, total: t }) => {
+  if (!loaded) {
+    // nothing useful to match
+  } else if (poolCount === 0) {
     await report({
       phase: "matching",
-      done: d,
-      total: t,
+      done: 0,
+      total: 0,
       inserted,
       updated,
       failed,
-      message: `Matching ${d} of ${t} requirements…`,
+      message: "No talent pool in this quarter yet — matching skipped",
     });
-  }).catch((err) => {
-    logger.error("rematch after import failed", { err: String(err) });
-    return null;
-  });
+  } else {
+    await report({
+      phase: "matching",
+      done: 0,
+      total: 0,
+      inserted,
+      updated,
+      failed,
+      message: `Matching against talent pool (${poolCount.toLocaleString()} people)…`,
+    });
+    // refresh materialised matches: pool change affects every RGS
+    rm = await rematch(undefined, quarterId, async ({ done: d, total: t }) => {
+      await report({
+        phase: "matching",
+        done: d,
+        total: t,
+        inserted,
+        updated,
+        failed,
+        message: `Matching ${d} of ${t} requirements against ${poolCount.toLocaleString()} people…`,
+      });
+    }).catch((err) => {
+      logger.error("rematch after import failed", { err: String(err) });
+      return null;
+    });
+  }
 
   await report({
     phase: "done",

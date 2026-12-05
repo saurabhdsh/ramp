@@ -96,9 +96,20 @@ export async function persistRequirementIntelligence(
 
 export async function persistIntelligenceForQuarter(
   quarterId: string,
-  opts: { force?: boolean; onProgress?: (p: { done: number; total: number }) => void | Promise<void> } = {},
+  opts: {
+    force?: boolean;
+    /** Limit to these RGS IDs (e.g. rows just imported). */
+    rgsIds?: string[];
+    onProgress?: (p: { done: number; total: number }) => void | Promise<void>;
+  } = {},
 ) {
-  const rows = await prisma.requirement.findMany({ where: { quarterId }, select: { id: true } });
+  const rows = await prisma.requirement.findMany({
+    where: {
+      quarterId,
+      ...(opts.rgsIds?.length ? { rgsId: { in: opts.rgsIds } } : {}),
+    },
+    select: { id: true },
+  });
   let processed = 0;
   let skipped = 0;
   let matchReady = 0;

@@ -275,6 +275,7 @@ export function InsightsPage() {
 
 type Preview = {
   kind: "RGS" | "POOL"; sheetName: string; sheetNames: string[]; headerRow: number; headers: string[]; totalRows: number;
+  skippedEmptyRows?: number;
   sample: (string | number | boolean | null)[][]; fields: { field: string; label: string; required: boolean }[];
   mapping: Record<string, number | null>; missingRequired: string[]; unknownSkills: { token: string; count: number }[];
 };
@@ -408,9 +409,14 @@ function ImportWizard({ kind, quarterId, quarterLabel, onDone }: { kind: "RGS" |
                 ))}
               </select>
             </span>
-            <span>Header on row {preview.headerRow}</span>
-            <span className="font-semibold text-[var(--ink)]">{preview.totalRows} rows</span>
-            <span>Every data row is imported. There is no row cap.</span>
+            <span>Header row {preview.headerRow}</span>
+            <span className="font-semibold text-[var(--ink)]">
+              {preview.totalRows.toLocaleString()} {kind === "RGS" ? "requirements" : "people"}
+            </span>
+            {(preview.skippedEmptyRows ?? 0) > 0 && (
+              <span>{preview.skippedEmptyRows!.toLocaleString()} blank / no-ID rows ignored</span>
+            )}
+            <span>Only rows with a {kind === "RGS" ? "RGS ID" : "Employee ID"} are imported.</span>
           </div>
           {(kind === "RGS" || kind === "POOL") && (
             <div className="grid gap-3 md:grid-cols-3">
@@ -515,7 +521,9 @@ function ImportWizard({ kind, quarterId, quarterLabel, onDone }: { kind: "RGS" |
           {missing.length > 0 && <div className="text-[12px] text-red-600">Map the required column(s): {missing.map((m) => m.label).join(", ")}</div>}
           <div className="flex gap-2">
             <Button onClick={() => commit.mutate()} disabled={commit.isPending || missing.length > 0}>
-              {commit.isPending ? "Importing & patching…" : `Import ${preview.totalRows} rows`}
+              {commit.isPending
+                ? "Importing & patching…"
+                : `Import ${preview.totalRows.toLocaleString()} ${kind === "RGS" ? "requirements" : "people"}`}
             </Button>
             <Button
               variant="ghost"
@@ -534,20 +542,28 @@ function ImportWizard({ kind, quarterId, quarterLabel, onDone }: { kind: "RGS" |
               <div className="flex items-baseline justify-between gap-3 text-[12px] text-[var(--ink-muted)]">
                 <span>{progress.message || "Importing…"}</span>
                 <span className="tabular shrink-0 font-medium text-[var(--ink-faint)]">
-                  {progress.total > 0 ? `${progress.done.toLocaleString()} / ${progress.total.toLocaleString()}` : "…"}
+                  {progress.total > 0 ? `${progress.done.toLocaleString()} / ${progress.total.toLocaleString()}` : progress.phase === "matching" ? "—" : "…"}
                 </span>
               </div>
               <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--line-soft)]">
                 <div
                   className="h-full rounded-full bg-[var(--ink-faint)] transition-[width] duration-300 ease-out"
                   style={{
-                    width: `${progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : progress.phase === "reading" ? 8 : 40}%`,
+                    width: `${
+                      progress.total > 0
+                        ? Math.min(100, Math.round((progress.done / progress.total) * 100))
+                        : progress.message.includes("skipped")
+                          ? 100
+                          : progress.phase === "reading"
+                            ? 8
+                            : 35
+                    }%`,
                   }}
                 />
               </div>
-              {(progress.inserted > 0 || progress.updated > 0 || progress.failed > 0) && (
+              {progress.phase === "importing" && (progress.inserted > 0 || progress.updated > 0 || progress.failed > 0) && (
                 <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-[var(--ink-faint)]">
-                  <span>Inserted {progress.inserted.toLocaleString()}</span>
+                  <span>New {progress.inserted.toLocaleString()}</span>
                   <span>Updated {progress.updated.toLocaleString()}</span>
                   {progress.failed > 0 && <span>Failed {progress.failed.toLocaleString()}</span>}
                 </div>
