@@ -12,6 +12,7 @@ import { readGrid, type SheetGrid } from "./excel.js";
 import {
   asText,
   blankIfPlaceholder,
+  mergeLocations,
   parseAvailability,
   parseDate,
   parseExperienceRange,
@@ -133,6 +134,8 @@ async function commitRequirementRow(
   batchId: string,
   ctx: ResolveContext,
   quarterId: string,
+  /** True when this RGS ID already appeared earlier in the same file — union locations. */
+  mergeLocationsWithPrior = false,
 ): Promise<"inserted" | "updated"> {
   const index = await getSkillIndex();
   const rgsId = asText(cell(row, mapping, "rgsId"))?.replace(/\.0$/, "");
@@ -151,7 +154,7 @@ async function commitRequirementRow(
   const workMode = asText(cell(row, mapping, "workMode"));
   const branchCol = findHeader(grid.headers, "Rmg Offshore Branch");
   const cityCol = findHeader(grid.headers, "Requirement City");
-  const location = staffingLocation(
+  const rowLocation = staffingLocation(
     workMode,
     branchCol === null ? null : blankIfPlaceholder(asText(row[branchCol])),
     cityCol === null ? null : blankIfPlaceholder(asText(row[cityCol])),
@@ -180,6 +183,13 @@ async function commitRequirementRow(
     }
   }
 
+  const existing = await prisma.requirement.findUnique({
+    where: { quarterId_rgsId: { quarterId, rgsId } },
+    select: { id: true, location: true },
+  });
+  // First row for this RGS in the file replaces location; later duplicate rows add places.
+  const location = mergeLocationsWithPrior ? mergeLocations(existing?.location, rowLocation) : rowLocation;
+
   const data = {
     title,
     account: asText(cell(row, mapping, "account")),
@@ -202,7 +212,6 @@ async function commitRequirementRow(
     importBatchId: batchId,
   };
 
-  const existing = await prisma.requirement.findUnique({ where: { quarterId_rgsId: { quarterId, rgsId } }, select: { id: true } });
   await prisma.$transaction(async (tx) => {
     const req = await tx.requirement.upsert({ where: { quarterId_rgsId: { quarterId, rgsId } }, update: data, create: { rgsId, quarterId, ...data } });
     // keep manual skill edits; replace sheet/AI-derived ones
@@ -368,14 +377,15 @@ export async function commitImport(opts: {
     const row = grid.rows[i];
     const excelRow = grid.rowNumbers[i] ?? grid.headerRow + 1 + i;
     const key = asText(cell(row, mapping, keyField))?.replace(/\.0$/, "") ?? undefined;
-    if (key && seenKeys.has(key)) {
+    const priorInFile = Boolean(key && seenKeys.has(key));
+    if (key && priorInFile) {
       errors.push({ row: excelRow, key, message: "Duplicate key in file — later row wins" });
     }
     if (key) seenKeys.add(key);
     try {
       const r =
         opts.kind === "RGS"
-          ? await commitRequirementRow(grid, row, mapping, batch.id, ctx, quarterId)
+          ? await commitRequirementRow(grid, row, mapping, batch.id, ctx, quarterId, priorInFile)
           : await commitProfileRow(grid, row, mapping, batch.id, ctx, quarterId);
       if (r === "inserted") inserted++;
       else updated++;

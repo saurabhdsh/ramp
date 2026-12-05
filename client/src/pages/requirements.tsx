@@ -12,6 +12,30 @@ import {
 
 /* ── List ─────────────────────────────────────────────────────────── */
 
+/** Split stored multi-location text ("Hyderabad · Pune" or "A / B"). */
+function splitLocationPlaces(location: string | null | undefined): string[] {
+  if (!location?.trim()) return [];
+  return location
+    .split(/\s*[·•|,/;]\s*|\s+and\s+/i)
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
+function LocationPlaces({ location, empty = "Any" }: { location: string | null | undefined; empty?: string }) {
+  const places = splitLocationPlaces(location);
+  if (!places.length) return <span>{empty}</span>;
+  if (places.length === 1) return <span>{places[0]}</span>;
+  return (
+    <span className="flex flex-wrap gap-1">
+      {places.map((place) => (
+        <span key={place} className="chip border border-[var(--line)] bg-[var(--bg-muted)] text-[11px] font-medium text-[var(--ink)]">
+          {place}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 type RgsRow = {
   id: string; rgsId: string; title: string; account: string | null; location: string | null; experience: string; grade: string | null;
   positions: number; filled: number; startDate: string | null; priority: string; status: string; requirementStatus?: string; mandatory: { name: string; matched?: boolean }[]; desired: { name: string; matched?: boolean }[];
@@ -161,7 +185,9 @@ export function RequirementsPage() {
                     </div>
                   </td>
                   <td className={td}>
-                    <div>{r.location ?? "Any"}</div>
+                    <div>
+                      <LocationPlaces location={r.location} />
+                    </div>
                     <div className="text-[11px] text-[var(--ink-muted)]">
                       {r.experience} · {r.grade ?? "any grade"}
                     </div>
@@ -507,8 +533,8 @@ export function RequirementDetailPage() {
           <span className="flex flex-wrap items-center gap-2">
             <PriorityBadge priority={r.priority} />
             <RgsStatusBadge status={r.status} sheet={sheetCell(r.raw, "Requirement Status")} />
-            <span>
-              Need by {fmtDate(r.startDate)} · {r.location ?? "Any location"} · {r.experience} · grade {r.grade ?? "any"}
+            <span className="inline-flex flex-wrap items-center gap-x-1 gap-y-1">
+              Need by {fmtDate(r.startDate)} · <LocationPlaces location={r.location} empty="Any location" /> · {r.experience} · grade {r.grade ?? "any"}
             </span>
           </span>
         }
@@ -759,17 +785,29 @@ export function RequirementDetailPage() {
 
           <Card title="Details">
             <dl className="grid grid-cols-[100px_1fr] gap-x-3 gap-y-2 text-[12px]">
-              {[
-                ["Account", r.account],
-                ["Project", r.project],
-                ["Unit", r.businessUnit],
-                ["Location", [r.location, r.country].filter(Boolean).join(", ")],
-                ["Work mode", r.workMode],
-                ["Experience", r.experience],
-                ["Grade", r.grade],
-                ["Need by", fmtDate(r.startDate)],
-                ["Source", r.importBatch ? `${r.importBatch.fileName}` : "—"],
-              ].map(([k, v]) => (
+              {(
+                [
+                  ["Account", r.account],
+                  ["Project", r.project],
+                  ["Unit", r.businessUnit],
+                  [
+                    "Location",
+                    splitLocationPlaces(r.location).length ? (
+                      <span className="inline-flex flex-wrap items-center gap-1">
+                        <LocationPlaces location={r.location} />
+                        {r.country ? <span className="text-[var(--ink-muted)]">· {r.country}</span> : null}
+                      </span>
+                    ) : (
+                      r.country || "—"
+                    ),
+                  ],
+                  ["Work mode", r.workMode],
+                  ["Experience", r.experience],
+                  ["Grade", r.grade],
+                  ["Need by", fmtDate(r.startDate)],
+                  ["Source", r.importBatch ? `${r.importBatch.fileName}` : "—"],
+                ] as [string, ReactNode][]
+              ).map(([k, v]) => (
                 <Fragment key={k}>
                   <dt className="text-[var(--ink-muted)]">{k}</dt>
                   <dd>{v || "—"}</dd>

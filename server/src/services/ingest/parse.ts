@@ -115,10 +115,6 @@ export function blankIfPlaceholder(v: string | null): string | null {
 }
 
 /**
- * Where the associate will sit. Offshore demand is staffed from the RMG branch
- * (Hyderabad, Pune, …); onsite demand uses the customer city.
- */
-/**
  * "Deployable" keeps the allocation status. Anything that says the person must not be mapped
  * takes them out of the pool.
  */
@@ -128,12 +124,51 @@ export function applyDeployable(status: AvailabilityStatus, mappReason: string |
   return status;
 }
 
+/** Split a cell that lists several places: "Hyderabad / Pune", "Chennai, Bangalore", "A · B". */
+export function splitLocations(text: string | null | undefined): string[] {
+  if (!text) return [];
+  return String(text)
+    .split(/\s*[·•|,/;]\s*|\s+and\s+/i)
+    .map((x) => x.replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .filter((x) => !/^(not available|n\/a|na|nil|none|tbd|-+|null)$/i.test(x));
+}
+
+function locationDedupeKey(place: string): string {
+  return place
+    .toLowerCase()
+    .replace(/^tcs\s*-\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Union location tokens, preserving first-seen spelling. */
+export function mergeLocations(...parts: (string | null | undefined)[]): string | null {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of parts) {
+    for (const place of splitLocations(part)) {
+      const key = locationDedupeKey(place);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(place);
+    }
+  }
+  return out.length ? out.join(" · ") : null;
+}
+
+/**
+ * Where the associate will sit. Offshore demand is staffed from RMG branch(es);
+ * onsite demand uses the customer city(ies). Multiple places are kept and joined.
+ */
 export function staffingLocation(workMode: string | null, branch: string | null, city: string | null, fallback: string | null): string | null {
   const mode = workMode ?? "";
   const onsite = /\bonsite\b/i.test(mode) && !/offshore/i.test(mode);
-  if (!branch && !city) return fallback;
-  if (onsite) return city || fallback || branch;
-  return branch || fallback || city;
+  if (!branch && !city && !fallback) return null;
+  // Onsite: customer city(ies) only — do not append the offshore branch.
+  // Offshore: RMG branch(es) only — do not append the customer city (e.g. Atlanta).
+  if (onsite) return mergeLocations(city) ?? mergeLocations(fallback) ?? mergeLocations(branch);
+  return mergeLocations(branch) ?? mergeLocations(fallback) ?? mergeLocations(city);
 }
 
 export function parsePriority(v: CellValue | undefined): Priority {

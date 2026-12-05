@@ -146,6 +146,18 @@ describe("component scorers", () => {
     expect(scoreLocation("Chennai", "India", "TCS - Chennai", "United States", "Offshore")?.score).toBe(1);
     expect(scoreLocation("Dallas", "USA", "CHENNAI", "United States", "Offshore")?.score).toBe(0.2);
   });
+  it("matches any city on a multi-location RGS", () => {
+    const multi = "Hyderabad · Pune";
+    const pune = scoreLocation("Pune", "India", multi, null, "Offshore");
+    expect(pune?.score).toBe(1);
+    expect(pune?.detail).toContain("one of");
+    expect(scoreLocation("Hyderabad", "India", multi, null, "Offshore")?.score).toBe(1);
+    expect(scoreLocation("Chennai", "India", multi, null, "Offshore")?.score).toBe(0.55);
+    const skillsOk: [string, number][] = [["java", 4], ["boot", 4], ["kafka", 4]];
+    const city = { ...DEFAULT_CONFIG, sop: { ...DEFAULT_CONFIG.sop, location: "same_city" as const } };
+    expect(matchProfile(req({ location: multi, country: "India" }), prof("ok", skillsOk, { location: "Pune" }), index, city)?.tier).toBe("EXACT");
+    expect(matchProfile(req({ location: multi, country: "India" }), prof("out", skillsOk, { location: "Chennai" }), index, city)).toBeNull();
+  });
   it("does not treat the practice name as the skill a role asks for", () => {
     const skills = [
       { skillId: "digital", importance: "MANDATORY" as const },

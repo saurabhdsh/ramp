@@ -281,13 +281,21 @@ export function scoreLocation(
   if (req.any && !req.cities.length) return { score: 1, detail: "Any location" };
   const prof = normaliseCities([profileLoc, profileCountry].filter(Boolean).join(", "));
   if (!profileLoc) return { score: 0.5, detail: "Location not on profile" };
-  if (prof.cities.some((c) => req.cities.includes(c))) return { score: 1, detail: `Based in ${prof.cities[0]}` };
+  const hit = prof.cities.find((c) => req.cities.includes(c));
+  if (hit) {
+    const multi = req.cities.length > 1;
+    return {
+      score: 1,
+      detail: multi ? `Based in ${hit} (one of ${req.cities.join(" · ")})` : `Based in ${hit}`,
+    };
+  }
   if (req.any) return { score: 0.9, detail: `Based in ${profileLoc}; role open to any location` };
   const cluster = METRO_CLUSTERS.find((cl) => cl.some((c) => req.cities.includes(c)) && cl.some((c) => prof.cities.includes(c)));
   if (cluster) return { score: 0.8, detail: `${profileLoc} is in the same metro cluster` };
   const pc = prof.countries[0] ?? profileCountry ?? null;
-  if (pc && req.countries.includes(pc)) return { score: 0.55, detail: `Relocation within ${pc} (${profileLoc} → ${reqLoc})` };
-  return { score: 0.2, detail: `Cross-border move (${profileLoc} → ${reqLoc ?? reqCountry})` };
+  const reqPlaces = req.cities.length ? req.cities.join(" · ") : reqLoc;
+  if (pc && req.countries.includes(pc)) return { score: 0.55, detail: `Relocation within ${pc} (${profileLoc} → ${reqPlaces})` };
+  return { score: 0.2, detail: `Cross-border move (${profileLoc} → ${reqPlaces ?? reqCountry})` };
 }
 
 export function scoreAvailability(
