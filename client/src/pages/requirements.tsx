@@ -44,13 +44,24 @@ export function RequirementsPage() {
       <PageHeader
         eyebrow="Demand"
         title="Requirements (RGS)"
-        subtitle="Every open RGS, and how many people in the talent pool can be mapped to it. Open one to see who they are."
+        subtitle="Every open RGS, and how many people are a staffable Exact / Strong / Partial fit under current matching rules — not the size of the talent pool."
         actions={
           <Link to="/imports">
             <Button>Import RGS sheet</Button>
           </Link>
         }
       />
+      <p className="text-[12px] text-[var(--ink-muted)]">
+        Staffable fits are people who pass skill, location, and availability gates for this RGS. Pool headcount is on{" "}
+        <Link to="/dashboard" className="text-[var(--accent)] hover:underline">
+          Command center
+        </Link>{" "}
+        and{" "}
+        <Link to="/profiles" className="text-[var(--accent)] hover:underline">
+          Talent pool
+        </Link>
+        .
+      </p>
       <div className="flex flex-wrap items-center gap-2">
         <form
           onSubmit={(e) => {
@@ -119,13 +130,15 @@ export function RequirementsPage() {
                 <th className={th}>Role & skills</th>
                 <th className={th}>Location / exp</th>
                 <th className={th}>Need by</th>
-                <th className={th}>Talent pool</th>
+                <th className={th}>Staffable fits</th>
                 <th className={th}>Best</th>
                 <th className={th}>Requirement Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--line-soft)]">
-              {list.data!.items.map((r) => (
+              {list.data!.items.map((r) => {
+                const fits = r.exact + r.strong + r.partial;
+                return (
                 <tr key={r.id} className="table-row cursor-pointer" onClick={() => nav(`/requirements/${r.id}`)}>
                   <td className={td}>
                     <div className="flex items-center gap-2">
@@ -155,20 +168,35 @@ export function RequirementsPage() {
                   </td>
                   <td className={td + " whitespace-nowrap"}>{fmtDate(r.startDate)}</td>
                   <td className={td}>
-                    <div className="tabular text-[15px] font-semibold">{r.exact + r.strong + r.partial}</div>
-                    <div className="text-[11px] text-[var(--ink-muted)]">can be mapped</div>
-                    <div className="mt-1 flex gap-1">
-                      <span className="chip bg-emerald-50 font-semibold text-emerald-700" title="Exact">{r.exact} exact</span>
-                      <span className="chip bg-[#e3f0fd] text-[#0058ae]" title="Strong">{r.strong} strong</span>
-                      <span className="chip bg-amber-50 text-amber-700" title="Partial">{r.partial} partial</span>
-                    </div>
+                    {fits === 0 ? (
+                      <div>
+                        <div className="text-[13px] font-semibold text-[var(--ink)]">No staffable fit</div>
+                        <div className="mt-0.5 text-[11px] text-[var(--ink-muted)]">Under current matching rules — open the RGS to see why.</div>
+                        <div className="mt-1.5 flex gap-1">
+                          <span className="chip border border-[var(--line)] bg-[var(--bg-muted)] text-[var(--ink-faint)]" title="Exact">0 exact</span>
+                          <span className="chip border border-[var(--line)] bg-[var(--bg-muted)] text-[var(--ink-faint)]" title="Strong">0 strong</span>
+                          <span className="chip border border-[var(--line)] bg-[var(--bg-muted)] text-[var(--ink-faint)]" title="Partial">0 partial</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div>
+                        <div className="tabular text-[15px] font-semibold">{fits}</div>
+                        <div className="text-[11px] text-[var(--ink-muted)]">staffable fits</div>
+                        <div className="mt-1 flex gap-1">
+                          <span className="chip bg-emerald-50 font-semibold text-emerald-700" title="Exact">{r.exact} exact</span>
+                          <span className="chip bg-[#e3f0fd] text-[#0058ae]" title="Strong">{r.strong} strong</span>
+                          <span className="chip bg-amber-50 text-amber-700" title="Partial">{r.partial} partial</span>
+                        </div>
+                      </div>
+                    )}
                   </td>
                   <td className={td}>{r.bestScore !== null ? <span className="tabular font-semibold">{r.bestScore.toFixed(0)}</span> : <span className="text-[var(--ink-faint)]">—</span>}</td>
                   <td className={td}>
                     <RgsStatusBadge status={r.status} sheet={r.requirementStatus} />
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
           <div className="border-t border-[var(--line)] px-4 pb-3">
@@ -230,7 +258,16 @@ type MatchSop = {
   location: string; grade: string; gradeBands: number; experience: string; experienceYears: number;
   mandatoryDirectOnly: boolean; minProficiency: number | null; pool: string;
 };
-type Matches = { poolSize: number; mappable: number; counts: Record<Tier, number>; items: MatchItem[]; config: { weights: Record<string, number>; sop?: MatchSop }; staffingContext?: string | null };
+type Matches = {
+  poolSize: number;
+  eligibleSize?: number;
+  mappable: number;
+  blockers?: { reason: string; count: number }[];
+  counts: Record<Tier, number>;
+  items: MatchItem[];
+  config: { weights: Record<string, number>; sop?: MatchSop };
+  staffingContext?: string | null;
+};
 
 function criteriaLine(sop?: MatchSop | null) {
   if (!sop) return null;
@@ -790,9 +827,18 @@ export function RequirementDetailPage() {
           {criteriaLine(matches.data?.config.sop) && (
             <p className="text-[12px] text-[var(--ink-muted)]">Matching criteria in effect: {criteriaLine(matches.data?.config.sop)}. Set these under Matching settings.</p>
           )}
+          {matches.data && (
+            <p className="text-[12px] text-[var(--ink-muted)]">
+              {matches.data.mappable.toLocaleString()} staffable Exact / Strong / Partial fits
+              {typeof matches.data.eligibleSize === "number"
+                ? ` from ${matches.data.eligibleSize.toLocaleString()} eligible people`
+                : ""}
+              {` in a pool of ${matches.data.poolSize.toLocaleString()}`}. Fits are not the same as pool size.
+            </p>
+          )}
           {matches.data && items.length < (tierFilter === "ALL" ? matches.data.mappable + (includeStretch ? counts?.STRETCH ?? 0 : 0) : (counts?.[tierFilter as Tier] ?? 0)) && (
             <p className="text-[12px] text-[var(--ink-muted)]">
-              Showing the best {items.length}. The count is everyone in the talent pool who can be mapped to this RGS.
+              Showing the best {items.length} in this view.
             </p>
           )}
 
@@ -824,15 +870,28 @@ export function RequirementDetailPage() {
             {matches.isLoading ? (
               <Skeleton className="m-4 h-64" />
             ) : !items.length ? (
-              <div className="p-10">
+              <div className="space-y-4 p-8">
                 <EmptyState
-                  title={matches.data?.items.length ? "No profiles in this tier" : "No profile in the pool fits this RGS"}
+                  title={matches.data?.items.length ? "No profiles in this tier" : "No staffable fit under current rules"}
                   body={
                     matches.data?.items.length
                       ? "Pick another tier above."
-                      : "Nobody meets enough of the mandatory skills. Try including allocated people or stretch fits, review the skills on the right, or raise it for external hiring."
+                      : `Nobody in the ${matches.data?.eligibleSize?.toLocaleString() ?? matches.data?.poolSize?.toLocaleString() ?? "—"} eligible people is an Exact, Strong, or Partial fit. That is not the same as an empty talent pool — open reasons below, try including allocated or stretch, or review mandatory skills.`
                   }
                 />
+                {!matches.data?.items.length && (matches.data?.blockers?.length ?? 0) > 0 && (
+                  <div className="rounded-xl border border-[var(--line)] bg-[var(--bg-raised)] px-4 py-3">
+                    <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--ink-muted)]">Why people were excluded</div>
+                    <ul className="mt-2 space-y-1.5">
+                      {matches.data!.blockers!.map((b) => (
+                        <li key={b.reason} className="flex items-baseline justify-between gap-3 text-[13px]">
+                          <span className="text-[var(--ink)]">{b.reason}</span>
+                          <span className="tabular shrink-0 text-[var(--ink-muted)]">{b.count.toLocaleString()}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             ) : (
               <table className="w-full">

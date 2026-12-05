@@ -11,6 +11,7 @@ import {
   countryForStaffing,
   matchProfile,
   matchRequirement,
+  tallyExclusions,
   rankMatches,
   withoutPracticeSkill,
   type MatchConfig,
@@ -134,8 +135,10 @@ export async function liveMatch(requirementId: string, overrides: Partial<MatchC
   const [pool, index] = await Promise.all([loadPool(false, req.quarterId), getSkillIndex()]);
   const allowed = statuses?.length ? new Set(statuses) : null;
   const eligible = allowed ? pool.filter((person) => allowed.has(person.status)) : pool;
-  const all = matchRequirement(toRequirementInput(req, index), eligible, index, cfg, FULL_POOL);
+  const reqInput = toRequirementInput(req, index);
+  const all = matchRequirement(reqInput, eligible, index, cfg, FULL_POOL);
   const counts = tally(all);
+  const mappable = counts.EXACT + counts.STRONG + counts.PARTIAL;
   const intel = intelOf(req);
   const poolById = new Map(eligible.map((p) => [p.id, p]));
   const outcomes = all.slice(0, limit).map((o) => {
@@ -149,13 +152,17 @@ export async function liveMatch(requirementId: string, overrides: Partial<MatchC
     );
     return { ...o, fit };
   });
+  const blockers =
+    mappable === 0 ? tallyExclusions(reqInput, eligible, index, cfg) : ([] as { reason: string; count: number }[]);
   return {
     requirement: req,
     outcomes,
     counts,
-    mappable: counts.EXACT + counts.STRONG + counts.PARTIAL,
+    mappable,
     config: cfg,
     poolSize: pool.length,
+    eligibleSize: eligible.length,
+    blockers,
     staffingContext: intel?.interpretation.staffingContext ?? req.staffingContext ?? null,
   };
 }

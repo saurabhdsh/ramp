@@ -221,7 +221,9 @@ requirementsRouter.get(
     const pm = new Map(profiles.map((p) => [p.id, p]));
     res.json({
       poolSize: result.poolSize,
+      eligibleSize: result.eligibleSize,
       mappable: result.mappable,
+      blockers: result.blockers,
       config: result.config,
       counts: result.counts,
       items: result.outcomes.map((o, i) => {

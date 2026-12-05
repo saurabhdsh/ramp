@@ -466,3 +466,108 @@ export function matchRequirement(
   }
   return rankMatches(out, byId).slice(0, limit);
 }
+
+/**
+ * Why people in the pool do not become Exact/Strong/Partial for this RGS.
+ * Used on the requirement detail empty state — not a second scoring model.
+ */
+export function tallyExclusions(
+  req: RequirementInput,
+  profiles: ProfileInput[],
+  index: SkillIndex,
+  cfg: MatchConfig,
+  now = new Date(),
+): { reason: string; count: number }[] {
+  const sop = { ...DEFAULT_SOP, ...(cfg.sop ?? {}) };
+  const counts = new Map<string, number>();
+  const bump = (reason: string) => counts.set(reason, (counts.get(reason) ?? 0) + 1);
+
+  let mand = req.skills.filter((s) => s.importance === "MANDATORY");
+  let des = req.skills.filter((s) => s.importance === "DESIRED");
+  if (!mand.length && des.length) {
+    mand = des;
+    des = [];
+  }
+  if (!mand.length) {
+    return [{ reason: "This RGS has no mandatory skills to match on", count: profiles.length }];
+  }
+
+  for (const p of profiles) {
+    if (!p.isActive) {
+      bump("Inactive in this quarter’s pool");
+      continue;
+    }
+    if (sop.pool === "bench_only" && p.status !== "BENCH") {
+      bump("Not on bench (pool rule)");
+      continue;
+    }
+    if (sop.pool === "bench_releasing" && p.status !== "BENCH" && p.status !== "RELEASING") {
+      bump("Not bench or releasing (pool rule)");
+      continue;
+    }
+    const others = p.engagements.filter((e) => e.requirementId !== req.id);
+    if (others.some((e) => e.stage === "SELECTED")) {
+      bump("Already selected on another RGS");
+      continue;
+    }
+    const start = req.startDate && req.startDate > now ? req.startDate : now;
+    const avail = scoreAvailability(p.status, p.availableFrom, start, cfg);
+    if (avail.exclude && !(cfg.includeAllocated && p.status === "ALLOCATED")) {
+      bump(avail.exclude);
+      continue;
+    }
+
+    const credits = mand.map((s) => {
+      let r = scoreSkill(s.skillId, s.minProficiency, p.skills, index, sop.minProficiency);
+      if (sop.mandatoryDirectOnly && (r.kind === "parent" || r.kind === "related")) r = { ...r, kind: "missing" as const, credit: 0 };
+      return { name: index.name(s.skillId), credit: r.credit, kind: r.kind };
+    });
+    const mandatoryCoverage = credits.reduce((a, c) => a + c.credit, 0) / credits.length;
+    if (mandatoryCoverage < cfg.minMandatoryCoverage) {
+      const missing = credits.filter((c) => c.credit < 0.5).map((c) => c.name);
+      if (missing.length) {
+        const shown = missing.slice(0, 2).join(", ");
+        bump(missing.length > 2 ? `Missing mandatory: ${shown} +${missing.length - 2} more` : `Missing mandatory: ${shown}`);
+      } else {
+        bump("Mandatory skill coverage too low");
+      }
+      continue;
+    }
+
+    const exp = scoreExperience(p.totalExperience, req.minExperience, req.maxExperience, p.experienceMax);
+    if (exp && sop.experience === "in_band" && exp.outside !== 0) {
+      bump("Experience outside the required band");
+      continue;
+    }
+    if (exp && sop.experience === "tolerance" && (exp.outside == null || exp.outside > sop.experienceYears)) {
+      bump("Experience outside allowed tolerance");
+      continue;
+    }
+    const grade = scoreGrade(p.grade, req.grade, cfg.gradeLadder);
+    if (grade && sop.grade === "exact" && grade.bands !== 0) {
+      bump("Grade does not match exactly");
+      continue;
+    }
+    if (grade && sop.grade === "within_bands" && (grade.bands == null || grade.bands > sop.gradeBands)) {
+      bump("Grade outside allowed bands");
+      continue;
+    }
+    const loc = scoreLocation(p.location, p.country, req.location, req.country, req.workMode);
+    if (loc && sop.location === "same_city" && loc.score < 1) {
+      bump("Not in the same city as the RGS");
+      continue;
+    }
+    if (loc && sop.location === "same_country" && loc.score <= 0.2) {
+      bump("Not in the same country as the RGS");
+      continue;
+    }
+
+    // Hard gates passed; remaining gaps are score / stretch (already scored in liveMatch).
+    bump(cfg.includeStretch ? "Below match thresholds" : "Only stretch fit or below Partial threshold");
+  }
+
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 6)
+    .map(([reason, count]) => ({ reason, count }));
+}
