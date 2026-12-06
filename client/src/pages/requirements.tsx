@@ -196,8 +196,10 @@ export function RequirementsPage() {
                   <td className={td}>
                     {fits === 0 ? (
                       <div>
-                        <div className="text-[13px] font-semibold text-[var(--ink)]">No staffable fit</div>
-                        <div className="mt-0.5 text-[11px] text-[var(--ink-muted)]">Under current matching rules — open the RGS to see why.</div>
+                        <div className="text-[13px] font-semibold text-[#b42318]">No staffable fit</div>
+                        <div className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                          Unfit under current matching rules — not because the pool is empty. Open this RGS to see why.
+                        </div>
                         <div className="mt-1.5 flex gap-1">
                           <span className="chip border border-[var(--line)] bg-[var(--bg-muted)] text-[var(--ink-faint)]" title="Exact">0 exact</span>
                           <span className="chip border border-[var(--line)] bg-[var(--bg-muted)] text-[var(--ink-faint)]" title="Strong">0 strong</span>
