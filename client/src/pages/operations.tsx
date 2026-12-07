@@ -20,27 +20,72 @@ type Plan = {
   summary: { requirements: number; slots: number; filled: number; exact: number; contested: number; avgScore: number; people: number };
 };
 
+type AppliedPlan = {
+  appliedAt: string;
+  appliedBy: { id: string; name: string; email: string };
+  minTier: "EXACT" | "STRONG" | "PARTIAL" | null;
+  created: number;
+  skipped: number;
+  picks: { requirementId: string; profileId: string; rgsId?: string; employeeId?: string; name?: string }[];
+  resetAt?: string | null;
+};
+
+type AppliedStatus = {
+  applied: AppliedPlan | null;
+  activeShortlists: number;
+  canReset: boolean;
+};
+
+function fmtWhen(iso: string | null | undefined) {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString(undefined, {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 export function AllocationPage() {
   const qc = useQueryClient();
   const [minTier, setMinTier] = useState<"EXACT" | "STRONG" | "PARTIAL">("STRONG");
   const [run, setRun] = useState(0);
   const plan = useQuery({ queryKey: ["plan", minTier, run], queryFn: () => api<Plan>(`/api/allocation/plan?minTier=${minTier}`), enabled: run > 0 });
+  const applied = useQuery({ queryKey: ["allocation-applied"], queryFn: () => api<AppliedStatus>("/api/allocation/applied") });
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const apply = useMutation({
     mutationFn: () => {
       const picks = (plan.data?.assignments ?? []).flatMap((a) =>
         a.picks.filter((p) => !excluded.has(`${a.requirementId}:${p.profileId}`)).map((p) => ({ requirementId: a.requirementId, profileId: p.profileId, score: p.score })),
       );
-      return api<{ created: number; skipped: number }>("/api/allocation/apply", { method: "POST", body: JSON.stringify({ picks }) });
+      return api<{ created: number; skipped: number; applied: AppliedPlan }>("/api/allocation/apply", {
+        method: "POST",
+        body: JSON.stringify({ picks, minTier }),
+      });
     },
     onSuccess: () => {
-      qc.invalidateQueries();
+      qc.invalidateQueries({ queryKey: ["allocation-applied"] });
+      qc.invalidateQueries({ queryKey: ["pipeline"] });
+      qc.invalidateQueries({ queryKey: ["requirements"] });
+    },
+  });
+  const reset = useMutation({
+    mutationFn: () => api<{ removed: number; reverted: number; applied: AppliedStatus }>("/api/allocation/reset", { method: "POST" }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["allocation-applied"] });
+      qc.invalidateQueries({ queryKey: ["pipeline"] });
+      qc.invalidateQueries({ queryKey: ["requirements"] });
+      qc.invalidateQueries({ queryKey: ["plan"] });
     },
   });
   const selectedCount = useMemo(
     () => (plan.data?.assignments ?? []).reduce((s, a) => s + a.picks.filter((p) => !excluded.has(`${a.requirementId}:${p.profileId}`)).length, 0),
     [plan.data, excluded],
   );
+  const last = applied.data?.applied;
+  const planApplied = Boolean(last && !last.resetAt);
+  const canReset = Boolean(applied.data?.canReset);
 
   return (
     <div className="space-y-6">
@@ -61,6 +106,81 @@ export function AllocationPage() {
           </>
         }
       />
+
+      <Card title="Last applied plan">
+        {applied.isLoading ? (
+          <Skeleton className="h-16" />
+        ) : planApplied && last ? (
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-1 text-[13px]">
+              <div>
+                Applied on <span className="font-semibold">{fmtWhen(last.appliedAt)}</span>
+                {last.appliedBy?.name ? (
+                  <>
+                    {" "}
+                    by <span className="font-semibold">{last.appliedBy.name}</span>
+                  </>
+                ) : null}
+              </div>
+              <div className="text-[var(--ink-muted)]">
+                {last.created} people shortlisted
+                {last.skipped ? ` · ${last.skipped} skipped` : ""}
+                {last.minTier ? ` · minimum tier ${last.minTier === "EXACT" ? "Exact" : last.minTier === "STRONG" ? "Exact + strong" : "Exact + strong + partial"}` : ""}
+                {applied.data?.activeShortlists != null ? ` · ${applied.data.activeShortlists} still shortlisted from this plan` : ""}
+              </div>
+              {last.picks.length > 0 && (
+                <div className="pt-1 text-[12px] text-[var(--ink-muted)]">
+                  Sample:{" "}
+                  {last.picks
+                    .slice(0, 5)
+                    .map((p) => `${p.name ?? p.employeeId ?? "person"} → RGS ${p.rgsId ?? p.requirementId.slice(0, 8)}`)
+                    .join("; ")}
+                  {last.picks.length > 5 ? ` · +${last.picks.length - 5} more` : ""}
+                </div>
+              )}
+            </div>
+            <Button
+              variant="ghost"
+              disabled={!canReset || reset.isPending}
+              onClick={() => {
+                if (!confirm("Reset the applied allocation plan? This removes planner shortlists that are still at Shortlisted. People already Proposed / Interview / Selected stay.")) return;
+                reset.mutate();
+              }}
+            >
+              {reset.isPending ? "Resetting…" : "Reset plan"}
+            </Button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3 text-[13px]">
+            <div className="text-[var(--ink-muted)]">
+              {last?.resetAt
+                ? `Last plan was reset on ${fmtWhen(last.resetAt)}.${applied.data?.activeShortlists ? ` ${applied.data.activeShortlists} planner shortlists are still active.` : ""}`
+                : applied.data?.activeShortlists
+                  ? `${applied.data.activeShortlists} shortlists from Allocation planner are still active (applied before history was saved).`
+                  : "No allocation plan is currently applied."}
+            </div>
+            {canReset && (
+              <Button
+                variant="ghost"
+                disabled={reset.isPending}
+                onClick={() => {
+                  if (!confirm("Reset planner shortlists that are still at Shortlisted?")) return;
+                  reset.mutate();
+                }}
+              >
+                {reset.isPending ? "Resetting…" : "Reset plan"}
+              </Button>
+            )}
+          </div>
+        )}
+        {reset.data && (
+          <div className="mt-3 text-[12px] text-emerald-700">
+            Reset done — removed {reset.data.removed} shortlists
+            {reset.data.reverted ? `, reopened ${reset.data.reverted} RGS` : ""}.
+          </div>
+        )}
+      </Card>
+
       {!run && (
         <EmptyState
           title="Plan the whole open portfolio in one pass"
@@ -82,7 +202,7 @@ export function AllocationPage() {
             <div className="text-[13px]">
                 {apply.data ? (
                 <span className="text-emerald-700">
-                  {apply.data.created} people shortlisted{apply.data.skipped ? `, ${apply.data.skipped} already in a pipeline` : ""}.
+                  {apply.data.created} people shortlisted{apply.data.skipped ? `, ${apply.data.skipped} already in a pipeline` : ""}. Applied {fmtWhen(apply.data.applied?.appliedAt)}.
                 </span>
               ) : (
                 <>
