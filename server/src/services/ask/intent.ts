@@ -106,7 +106,8 @@ export function parseIntentRules(q: string, index: SkillIndex): Omit<Intent, "rg
   const statuses: AvailabilityStatus[] = [];
   if (/\bbench|free pool|deployable|available now|immediately\b/.test(s)) statuses.push("BENCH");
   if (/releas|roll.?off/.test(s)) statuses.push("RELEASING");
-  if (/\bavailable\b/.test(s) && !statuses.length) statuses.push("BENCH", "RELEASING");
+  // "Available" alone means unallocated/bench — not releasing.
+  if (/\bavailable\b/.test(s) && !statuses.length) statuses.push("BENCH");
   const exactOnly = /\bexact|perfect|100%|fully\b/.test(s);
   const lim = /\btop\s*(\d{1,2})\b/.exec(s);
   const limit = lim ? Math.min(25, Number(lim[1])) : exactOnly ? 10 : 8;

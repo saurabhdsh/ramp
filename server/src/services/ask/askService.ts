@@ -13,7 +13,7 @@ import { groundModelQuery, interpretQuery, mergeQuery, type SemanticQuery } from
 import { type AskDictionary, type FreeAsk } from "./understand.js";
 import { bareOpenRgsQuestion, bestAccountName, extractAccountPhrase, matchRgsTokens, parseIntentRules, type Intent } from "./intent.js";
 import { activeQuarterId, qProf, qReq } from "../quarters/context.js";
-import { hasLifecycleSignal, lifecycleWhere, parseLifecycleAsk } from "../intelligence/askPrimitives.js";
+  import { hasLifecycleSignal, isTalentPoolAsk, lifecycleWhere, parseLifecycleAsk } from "../intelligence/askPrimitives.js";
 
 export type ProfileCard = {
   profileId: string;
@@ -848,7 +848,12 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
     blocks.push(...spoken.blocks);
     handled = true;
   }
-  const lifeFilter = !handled && noNamedId ? parseLifecycleAsk(question) : null;
+  // Pool / available-people questions must not be stolen by lifecycle location parsing
+  // ("people in the talent pool" used to look like a city filter over Open RGS).
+  const lifeFilter =
+    !handled && noNamedId && intent.kind !== "POOL" && intent.kind !== "SEARCH_PROFILES" && intent.kind !== "SKILL_SUPPLY" && !isTalentPoolAsk(question)
+      ? parseLifecycleAsk(question)
+      : null;
   if (lifeFilter && hasLifecycleSignal(lifeFilter)) {
     const where = lifecycleWhere(lifeFilter, activeQuarterId());
     const total = await prisma.requirement.count({ where });

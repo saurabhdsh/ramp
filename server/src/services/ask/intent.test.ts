@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { bareOpenRgsQuestion, bestAccountName, extractAccountPhrase, matchRgsTokens } from "./intent.js";
+import { SkillIndex } from "../skills/normalizer.js";
+import { bareOpenRgsQuestion, bestAccountName, extractAccountPhrase, matchRgsTokens, parseIntentRules } from "./intent.js";
+
+const emptyIndex = new SkillIndex([], []);
 
 describe("account phrase", () => {
   it("reads the customer after from", () => {
@@ -34,5 +37,12 @@ describe("account phrase", () => {
   it("prefers the stored customer name that matches the phrase", () => {
     expect(bestAccountName("Humana", ["Humana Inc", "Humana Pharmacy", "Other"])).toBe("Humana Inc");
     expect(bestAccountName("Humana", ["Humana", "Humana Pharmacy"])).toBe("Humana");
+  });
+
+  it("reads available talent-pool headcount as POOL / bench", () => {
+    const intent = parseIntentRules("How many people in the talent pool are available?", emptyIndex);
+    expect(intent.kind).toBe("POOL");
+    expect(intent.availableOnly).toBe(true);
+    expect(intent.statuses).toEqual(["BENCH"]);
   });
 });

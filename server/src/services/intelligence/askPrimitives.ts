@@ -43,11 +43,25 @@ export function parseLifecycleAsk(question: string): LifecycleAskFilter {
   if (/\bquality\s+engineering\b/.test(q)) f.serviceArea = "Quality Engineering";
   if (/\bselenium\b/.test(q)) f.skillHint = "Selenium";
   if (/\bautomation\s+test/.test(q)) f.skillHint = f.skillHint ?? "Automation";
-  const loc = /\bin\s+([A-Za-z][A-Za-z\s-]{2,40})(?:\s|$|,|\?)/.exec(question);
-  if (loc) f.locationHint = loc[1].trim();
+  // "people in the talent pool" is not a city — only treat short place names as location hints.
+  const loc = /\bin\s+([A-Za-z][A-Za-z-]{2,24})(?:\s|$|,|\?)/.exec(question);
+  if (loc) {
+    const place = loc[1].trim();
+    if (!/\b(the|talent|pool|bench|people|person|resources?|team|available|unallocated|open|requirements?|demands?|rgs)\b/i.test(place)) {
+      f.locationHint = place;
+    }
+  }
   if (/\b(contingency|backup\s+talent|offer\s+initiated)\b/.test(q)) f.staffingContext = "CONTINGENCY_SOURCING";
   if (/\bopen\b/.test(q) && /\b(requirement|demand|rgs)\b/.test(q)) f.demandOpen = true;
   return f;
+}
+
+/** True when the question is about people in the pool, not Open RGS lifecycle. */
+export function isTalentPoolAsk(question: string): boolean {
+  const q = question.toLowerCase();
+  if (/\b(rgs|requirements?|demands?|openings?|commercially\s+won|proposal|recruitment|offer\s+letter)\b/.test(q)) return false;
+  return /\b(talent\s+pool|how many people|number of people|available people|unallocated|on the bench)\b/.test(q)
+    || (/\b(how many|count|number of)\b/.test(q) && /\b(available|bench|people|resources)\b/.test(q));
 }
 
 export function lifecycleWhere(filter: LifecycleAskFilter, quarterId?: string | null): Prisma.RequirementWhereInput {
