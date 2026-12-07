@@ -66,18 +66,18 @@ export function DashboardPage() {
       <section className="space-y-3">
         <h2 className="text-[13px] font-semibold">Open RGS</h2>
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <Link to="/requirements" className="block">
+          <Link to="/requirements?status=ALL" className="block">
             <MetricCard
               label="Total RGS"
               value={m.totalRgs ?? m.activeRgs}
-              hint="Every row on the Open RGS sheet for this quarter, including Locked. Requirement Status cards below add up to this."
+              hint="Every row still on the Open RGS book for this quarter, including Locked / On Hold. Matches the imported sheet total. Requirement Status cards below add up to this."
             />
           </Link>
           <Link to="/requirements" className="block">
             <MetricCard
               label="Open RGS"
               value={m.activeRgs}
-              hint="Active open demand excluding Locked. Matching and coverage use this set."
+              hint="Active open demand excluding Locked / On Hold. Matching and coverage use this set."
             />
           </Link>
           {(d.requirementStatuses ?? []).map((status) => (

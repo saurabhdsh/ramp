@@ -55,16 +55,17 @@ dashboardRouter.get(
     }
 
     const activeStatuses = [...ACTIVE_RGS_STATUSES];
+    /** Sheet book = active open demand + Locked/On Hold (Locked imports as ON_HOLD). */
+    const bookStatuses = [...ACTIVE_RGS_STATUSES, "ON_HOLD"] as const;
     const activeWhere = qReq({ status: { in: activeStatuses } });
 
-    const [poolByStatus, lastMatch, onHoldCount, reqs, skillDemand] = await Promise.all([
+    const [poolByStatus, lastMatch, reqs, skillDemand] = await Promise.all([
       prisma.profile.groupBy({ by: ["status"], where: qProf({ isActive: true }), _count: true }),
       prisma.matchResult.findFirst({
         where: { requirement: qReq({}) },
         orderBy: { computedAt: "desc" },
         select: { computedAt: true },
       }),
-      prisma.requirement.count({ where: qReq({ status: "ON_HOLD" }) }),
       // Lean rows only — never pull full Open RGS `raw` JSON (that alone dominated latency).
       prisma.$queryRaw<LeanReq[]>`
         SELECT
@@ -89,7 +90,7 @@ dashboardRouter.get(
             LIMIT 1
           ) AS "bestScore"
         FROM "Requirement" r
-        WHERE r.status::text IN (${Prisma.join(activeStatuses)})
+        WHERE r.status::text IN (${Prisma.join([...bookStatuses])})
           ${quarterId ? Prisma.sql`AND r."quarterId" = ${quarterId}` : Prisma.empty}
       `,
       prisma.requirementSkill.groupBy({
@@ -101,8 +102,10 @@ dashboardRouter.get(
       }),
     ]);
 
-    const openReqs = reqs.filter((r) => !/lock/i.test(r.sheetStatus || ""));
-    const lockedInActive = Math.max(0, reqs.length - openReqs.length);
+    const openReqs = reqs.filter(
+      (r) => activeStatuses.includes(r.status as (typeof activeStatuses)[number]) && !/lock/i.test(r.sheetStatus || ""),
+    );
+    const onHoldOrLocked = Math.max(0, reqs.length - openReqs.length);
 
     const fulfil = { EXACT: 0, STRONG: 0, PARTIAL: 0, NONE: 0 } as Record<string, number>;
     const coverage = openReqs.map((r) => {
@@ -220,7 +223,7 @@ dashboardRouter.get(
         strong: fulfil.STRONG,
         partial: fulfil.PARTIAL,
         none: fulfil.NONE,
-        excludedLockedOrHold: lockedInActive + onHoldCount,
+        excludedLockedOrHold: onHoldOrLocked,
         lastMatchedAt: lastMatch?.computedAt ?? null,
       },
     };
