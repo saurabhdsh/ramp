@@ -1,6 +1,6 @@
 import { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../lib/prisma.js";
-import { DEFAULT_CONFIG, type MatchConfig } from "../matching/engine.js";
+import { DEFAULT_CONFIG, DEFAULT_NO_FIT_RECOVERY, type MatchConfig, type NoFitRecovery } from "../matching/engine.js";
 import { DEFAULT_SOP, type SopDocument } from "../matching/sop.js";
 
 const KEY = "match.config";
@@ -8,6 +8,7 @@ const KEY = "match.config";
 export async function getMatchConfig(): Promise<MatchConfig> {
   const row = await prisma.setting.findUnique({ where: { key: KEY } });
   const v = (row?.value ?? {}) as Partial<MatchConfig>;
+  const recovery = (v.noFitRecovery ?? {}) as Partial<NoFitRecovery>;
   return {
     ...DEFAULT_CONFIG,
     ...v,
@@ -15,6 +16,11 @@ export async function getMatchConfig(): Promise<MatchConfig> {
     thresholds: { ...DEFAULT_CONFIG.thresholds, ...(v.thresholds ?? {}) },
     sop: { ...DEFAULT_SOP, ...(v.sop ?? {}) },
     sopDocument: (v.sopDocument ?? null) as SopDocument | null,
+    noFitRecovery: {
+      ...DEFAULT_NO_FIT_RECOVERY,
+      ...recovery,
+      sop: { ...DEFAULT_NO_FIT_RECOVERY.sop, ...(recovery.sop ?? {}) },
+    },
   };
 }
 

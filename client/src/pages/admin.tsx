@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { useAuth } from "../stores/auth";
-import { Button, Card, ErrorState, Field, MetricCard, PageHeader, Skeleton, SkillChip, Toggle, inputClass, selectClass, td, th } from "../components/ui";
+import { Link } from "react-router-dom";
+import { Button, Card, ErrorState, Field, MetricCard, PageHeader, PriorityBadge, Skeleton, SkillChip, TierBadge, Toggle, inputClass, selectClass, td, th } from "../components/ui";
+import type { Tier } from "../lib/types";
 
 /* ── Skill taxonomy ───────────────────────────────────────────────── */
 
@@ -255,10 +257,45 @@ type SopRules = {
   pool: "standard" | "bench_releasing" | "bench_only";
 };
 type SopDocument = { fileName: string; uploadedAt: string; excerpt: string; rulesRead: string[]; notApplied: string[] };
+type NoFitRecovery = {
+  enabled: boolean;
+  sop: SopRules;
+  minMandatoryCoverage: number;
+  includeAllocated: boolean;
+  includeStretch: boolean;
+};
 type Config = {
   weights: Record<string, number>; thresholds: { exact: number; strong: number; partial: number }; minMandatoryCoverage: number; gradeLadder: string[];
   releaseWindowDays: number; includeAllocated: boolean; includeStretch: boolean;
   sop: SopRules; sopDocument: SopDocument | null;
+  noFitRecovery: NoFitRecovery;
+};
+
+type RecoveryPreview = {
+  enabled: boolean;
+  totalNoFit: number;
+  reviewed: number;
+  portfolioGuidance: { action: string; why: string; count: number }[];
+  rows: {
+    requirementId: string;
+    rgsId: string;
+    title: string;
+    account: string | null;
+    location: string | null;
+    priority: string;
+    blockers: { reason: string; count: number }[];
+    guidance: string[];
+    candidates: {
+      profileId: string;
+      employeeId: string;
+      name: string;
+      location: string | null;
+      status: string;
+      score: number;
+      tier: string;
+      gaps: string[];
+    }[];
+  }[];
 };
 
 function criteriaLines(sop: SopRules): string[] {
@@ -286,7 +323,27 @@ export function SettingsPage() {
   const [cfg, setCfg] = useState<Config | null>(null);
   const [sopNote, setSopNote] = useState("");
   useEffect(() => {
-    if (q.data) setCfg(q.data.config);
+    if (!q.data) return;
+    const c = q.data.config;
+    setCfg({
+      ...c,
+      noFitRecovery: c.noFitRecovery ?? {
+        enabled: true,
+        sop: {
+          location: "flexible",
+          grade: "flexible",
+          gradeBands: 2,
+          experience: "tolerance",
+          experienceYears: 2,
+          mandatoryDirectOnly: false,
+          minProficiency: null,
+          pool: "standard",
+        },
+        minMandatoryCoverage: 0.35,
+        includeAllocated: true,
+        includeStretch: true,
+      },
+    });
   }, [q.data]);
   const refresh = (config: Config) => {
     setCfg(config);
@@ -316,10 +373,44 @@ export function SettingsPage() {
       refresh(d.config);
     },
   });
+  const [recoveryRun, setRecoveryRun] = useState(0);
+  const recovery = useQuery({
+    queryKey: ["no-fit-recovery", recoveryRun],
+    queryFn: () => api<RecoveryPreview>("/api/requirements/no-fit-recovery?limit=40"),
+    enabled: recoveryRun > 0,
+  });
+  const saveRecovery = useMutation({
+    mutationFn: () =>
+      api<{ config: Config }>("/api/admin/settings/no-fit-recovery", {
+        method: "PUT",
+        body: JSON.stringify(cfg!.noFitRecovery),
+      }),
+    onSuccess: (d) => {
+      setCfg(d.config);
+      qc.invalidateQueries({ queryKey: ["settings"] });
+    },
+  });
+  const applyRecovery = useMutation({
+    mutationFn: () => {
+      const picks = (recovery.data?.rows ?? []).flatMap((row) =>
+        row.candidates.slice(0, 1).map((c) => ({ requirementId: row.requirementId, profileId: c.profileId, score: c.score })),
+      );
+      return api<{ created: number; skipped: number }>("/api/requirements/no-fit-recovery/apply", {
+        method: "POST",
+        body: JSON.stringify({ picks }),
+      });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["pipeline"] });
+      qc.invalidateQueries({ queryKey: ["requirements"] });
+      setRecoveryRun((n) => n + 1);
+    },
+  });
   if (q.isLoading || !cfg) return <Skeleton className="h-96" />;
   if (q.error) return <ErrorState error={q.error} />;
   const editable = can("settings:write");
   const total = Object.values(cfg.weights).reduce((a, b) => a + b, 0);
+  const recoveryPicks = (recovery.data?.rows ?? []).reduce((n, r) => n + (r.candidates.length ? 1 : 0), 0);
 
   return (
     <div className="space-y-6">
@@ -497,6 +588,278 @@ export function SettingsPage() {
         {sopNote && <p className="mt-3 text-[12px] text-emerald-700">{sopNote}</p>}
         {(upload.error || clearSop.error) && <div className="mt-3"><ErrorState error={upload.error || clearSop.error} /></div>}
       </Card>
+
+      <Card
+        title="No staffable fit recovery"
+        actions={
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="ghost" onClick={() => setRecoveryRun((n) => n + 1)} disabled={recovery.isFetching}>
+              {recovery.isFetching ? "Finding matches…" : "Find recovery matches"}
+            </Button>
+            {editable && (
+              <Button size="sm" variant="soft" onClick={() => saveRecovery.mutate()} disabled={saveRecovery.isPending}>
+                {saveRecovery.isPending ? "Saving…" : "Save recovery settings"}
+              </Button>
+            )}
+          </div>
+        }
+      >
+        <p className="-mt-2 text-[12.5px] leading-relaxed text-[var(--ink-muted)]">
+          Separate from the main policy above. Use these looser rules only for RGS that currently show <span className="font-medium text-[var(--ink)]">No staffable fit</span>.
+          Main rematch totals stay under the primary criteria. Recovery finds people you can still shortlist, and tells you what to fix (skills, location, grade, and so on).
+        </p>
+        <div className="mt-3">
+          <Toggle
+            checked={cfg.noFitRecovery.enabled}
+            onChange={(v) => editable && setCfg({ ...cfg, noFitRecovery: { ...cfg.noFitRecovery, enabled: v } })}
+            label="Enable recovery matching for no-fit RGS"
+          />
+        </div>
+        <div className="mt-4 grid gap-3 md:grid-cols-2">
+          <Field label="Where they can be mapped (recovery)">
+            <select
+              disabled={!editable}
+              className={selectClass}
+              value={cfg.noFitRecovery.sop.location}
+              onChange={(e) =>
+                setCfg({ ...cfg, noFitRecovery: { ...cfg.noFitRecovery, sop: { ...cfg.noFitRecovery.sop, location: e.target.value as SopRules["location"] } } })
+              }
+            >
+              <option value="flexible">Any city — location only affects the score</option>
+              <option value="same_country">Same country as the RGS</option>
+              <option value="same_city">Same city as the RGS</option>
+            </select>
+          </Field>
+          <Field label="Grade (recovery)">
+            <select
+              disabled={!editable}
+              className={selectClass}
+              value={cfg.noFitRecovery.sop.grade}
+              onChange={(e) =>
+                setCfg({ ...cfg, noFitRecovery: { ...cfg.noFitRecovery, sop: { ...cfg.noFitRecovery.sop, grade: e.target.value as SopRules["grade"] } } })
+              }
+            >
+              <option value="flexible">Any grade</option>
+              <option value="within_bands">Within bands</option>
+              <option value="exact">Exact grade</option>
+            </select>
+          </Field>
+          <Field label="Experience (recovery)">
+            <select
+              disabled={!editable}
+              className={selectClass}
+              value={cfg.noFitRecovery.sop.experience}
+              onChange={(e) =>
+                setCfg({
+                  ...cfg,
+                  noFitRecovery: { ...cfg.noFitRecovery, sop: { ...cfg.noFitRecovery.sop, experience: e.target.value as SopRules["experience"] } },
+                })
+              }
+            >
+              <option value="flexible">Any experience</option>
+              <option value="in_band">Must overlap the band</option>
+              <option value="tolerance">Allow years outside the band</option>
+            </select>
+          </Field>
+          {cfg.noFitRecovery.sop.experience === "tolerance" && (
+            <Field label="Years outside the band">
+              <select
+                disabled={!editable}
+                className={selectClass}
+                value={cfg.noFitRecovery.sop.experienceYears}
+                onChange={(e) =>
+                  setCfg({
+                    ...cfg,
+                    noFitRecovery: { ...cfg.noFitRecovery, sop: { ...cfg.noFitRecovery.sop, experienceYears: Number(e.target.value) } },
+                  })
+                }
+              >
+                {[0, 1, 2, 3, 4, 5].map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          <Field label="Mandatory skills (recovery)">
+            <select
+              disabled={!editable}
+              className={selectClass}
+              value={cfg.noFitRecovery.sop.mandatoryDirectOnly ? "direct" : "related"}
+              onChange={(e) =>
+                setCfg({
+                  ...cfg,
+                  noFitRecovery: { ...cfg.noFitRecovery, sop: { ...cfg.noFitRecovery.sop, mandatoryDirectOnly: e.target.value === "direct" } },
+                })
+              }
+            >
+              <option value="related">Broader or related skill can count</option>
+              <option value="direct">Must hold the skill, or a narrower one</option>
+            </select>
+          </Field>
+          <Field label="Min. mandatory coverage (recovery)" hint="Lower than the main policy so near-fits still appear.">
+            <input
+              disabled={!editable}
+              type="number"
+              step={0.05}
+              min={0}
+              max={1}
+              className={inputClass}
+              value={cfg.noFitRecovery.minMandatoryCoverage}
+              onChange={(e) => setCfg({ ...cfg, noFitRecovery: { ...cfg.noFitRecovery, minMandatoryCoverage: Number(e.target.value) } })}
+            />
+          </Field>
+          <Field label="Who can be mapped (recovery)">
+            <select
+              disabled={!editable}
+              className={selectClass}
+              value={cfg.noFitRecovery.sop.pool}
+              onChange={(e) =>
+                setCfg({ ...cfg, noFitRecovery: { ...cfg.noFitRecovery, sop: { ...cfg.noFitRecovery.sop, pool: e.target.value as SopRules["pool"] } } })
+              }
+            >
+              <option value="standard">Bench, releasing, and allocated when allowed</option>
+              <option value="bench_releasing">Bench and releasing only</option>
+              <option value="bench_only">Bench only</option>
+            </select>
+          </Field>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-6">
+          <Toggle
+            checked={cfg.noFitRecovery.includeAllocated}
+            onChange={(v) => editable && setCfg({ ...cfg, noFitRecovery: { ...cfg.noFitRecovery, includeAllocated: v } })}
+            label="Include allocated in recovery"
+          />
+          <Toggle
+            checked={cfg.noFitRecovery.includeStretch}
+            onChange={(v) => editable && setCfg({ ...cfg, noFitRecovery: { ...cfg.noFitRecovery, includeStretch: v } })}
+            label="Include stretch fits in recovery"
+          />
+        </div>
+        <ul className="mt-4 space-y-1 text-[12.5px] text-[var(--ink)]">
+          {criteriaLines(cfg.noFitRecovery.sop).map((line) => (
+            <li key={`rec-${line}`}>{line}</li>
+          ))}
+          <li>Mandatory coverage floor for recovery: {Math.round(cfg.noFitRecovery.minMandatoryCoverage * 100)}%.</li>
+        </ul>
+        {saveRecovery.data && <p className="mt-3 text-[12px] text-emerald-700">Recovery settings saved (main rematch unchanged).</p>}
+        {saveRecovery.error && (
+          <div className="mt-3">
+            <ErrorState error={saveRecovery.error} />
+          </div>
+        )}
+
+        {recovery.error && (
+          <div className="mt-4">
+            <ErrorState error={recovery.error} />
+          </div>
+        )}
+        {recovery.data && (
+          <div className="mt-5 space-y-4 border-t border-[var(--line-soft)] pt-4">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <MetricCard label="No staffable fit RGS" value={recovery.data.totalNoFit} tone={recovery.data.totalNoFit ? "warn" : "good"} />
+              <MetricCard label="Reviewed here" value={recovery.data.reviewed} hint="Priority-ordered sample" />
+              <MetricCard label="With a recovery pick" value={recoveryPicks} tone={recoveryPicks ? "good" : "warn"} />
+            </div>
+            <div>
+              <div className="mb-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-[var(--ink-muted)]">What you should do</div>
+              <ul className="space-y-2 text-[13px]">
+                {(recovery.data.portfolioGuidance.length ? recovery.data.portfolioGuidance : [{ action: "No common blocker pattern — open individual RGS below.", why: "", count: 0 }]).map((g) => (
+                  <li key={g.action} className="rounded-xl border border-[var(--line)] bg-[var(--bg-raised)] px-3 py-2">
+                    <div className="font-medium text-[var(--ink)]">{g.action}</div>
+                    {g.why ? <div className="text-[11px] text-[var(--ink-muted)]">{g.why}</div> : null}
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2 text-[12px] text-[var(--ink-muted)]">
+                Typical fixes: edit mandatory skills on the RGS, merge taxonomy aliases, or loosen recovery location / grade / experience above — then find matches again.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="text-[13px] text-[var(--ink-muted)]">
+                Apply shortlists the <span className="font-medium text-[var(--ink)]">top recovery pick</span> on each RGS that has one ({recoveryPicks} RGS).
+              </div>
+              {(can("allocation:run") || can("pipeline:write")) && (
+                <Button
+                  onClick={() => applyRecovery.mutate()}
+                  disabled={applyRecovery.isPending || !recoveryPicks || !cfg.noFitRecovery.enabled}
+                >
+                  {applyRecovery.isPending ? "Applying…" : `Apply ${recoveryPicks} shortlists`}
+                </Button>
+              )}
+            </div>
+            {applyRecovery.data && (
+              <p className="text-[12px] text-emerald-700">
+                Applied — {applyRecovery.data.created} shortlisted
+                {applyRecovery.data.skipped ? `, ${applyRecovery.data.skipped} skipped` : ""}.
+              </p>
+            )}
+            <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-white">
+              <table className="w-full">
+                <thead className="border-b border-[var(--line)] bg-[var(--bg-raised)]">
+                  <tr>
+                    <th className={th}>RGS</th>
+                    <th className={th}>Why unfit (main rules)</th>
+                    <th className={th}>Recovery pick</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--line-soft)]">
+                  {recovery.data.rows.map((row) => (
+                    <tr key={row.requirementId}>
+                      <td className={td + " w-[28%]"}>
+                        <div className="flex items-center gap-2">
+                          <PriorityBadge priority={row.priority} />
+                          <Link className="font-mono font-semibold text-[var(--accent)]" to={`/requirements/${row.requirementId}`}>
+                            {row.rgsId}
+                          </Link>
+                        </div>
+                        <div className="mt-0.5 text-[12px]">{row.title}</div>
+                        <div className="text-[11px] text-[var(--ink-muted)]">
+                          {[row.account, row.location].filter(Boolean).join(" · ") || "—"}
+                        </div>
+                      </td>
+                      <td className={td}>
+                        <ul className="space-y-1 text-[12px] text-[var(--ink)]">
+                          {row.blockers.slice(0, 3).map((b) => (
+                            <li key={b.reason}>
+                              {b.reason} <span className="text-[var(--ink-muted)]">({b.count.toLocaleString()})</span>
+                            </li>
+                          ))}
+                        </ul>
+                        {row.guidance[0] && <div className="mt-2 text-[11px] text-[#b42318]">{row.guidance[0]}</div>}
+                      </td>
+                      <td className={td}>
+                        {row.candidates[0] ? (
+                          <div className="space-y-1">
+                            <Link to={`/profiles/${row.candidates[0].profileId}`} className="font-medium hover:text-[var(--accent)]">
+                              {row.candidates[0].name}{" "}
+                              <span className="font-mono text-[11px] text-[var(--ink-muted)]">{row.candidates[0].employeeId}</span>
+                            </Link>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <TierBadge tier={row.candidates[0].tier as Tier} />
+                              <span className="tabular text-[12px]">{row.candidates[0].score.toFixed(0)}</span>
+                              {row.candidates[0].location && (
+                                <span className="text-[11px] text-[var(--ink-muted)]">{row.candidates[0].location}</span>
+                              )}
+                            </div>
+                            {row.candidates[0].gaps.length > 0 && (
+                              <div className="text-[11px] text-[var(--ink-muted)]">Gaps: {row.candidates[0].gaps.join(", ")}</div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[12px] text-[var(--ink-faint)]">Still no candidate under recovery rules</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </Card>
+
       <Card title="AI assistant">
         <div className="grid gap-3 text-[13px] md:grid-cols-4">
           <div>

@@ -155,6 +155,61 @@ requirementsRouter.post(
 );
 
 requirementsRouter.get(
+  "/no-fit-recovery",
+  requirePermission("requirement:read", "match:run"),
+  h(async (req, res) => {
+    const { listNoFitRecovery } = await import("../services/matching/noFitRecovery.js");
+    const limit = Math.min(80, Math.max(5, Number(req.query.limit ?? 40) || 40));
+    res.json(await listNoFitRecovery({ limit, perRgs: 3 }));
+  }),
+);
+
+requirementsRouter.post(
+  "/no-fit-recovery/apply",
+  requirePermission("allocation:run", "pipeline:write"),
+  validate(
+    z.object({
+      picks: z.array(z.object({ requirementId: z.string(), profileId: z.string(), score: z.number().optional() })).min(1).max(500),
+    }),
+  ),
+  h(async (req, res) => {
+    let created = 0;
+    let skipped = 0;
+    const seen = new Set<string>();
+    for (const p of req.body.picks as { requirementId: string; profileId: string; score?: number }[]) {
+      if (seen.has(p.profileId)) {
+        skipped++;
+        continue;
+      }
+      const [exists, busy] = await Promise.all([
+        prisma.pipelineEntry.findUnique({ where: { requirementId_profileId: { requirementId: p.requirementId, profileId: p.profileId } } }),
+        prisma.pipelineEntry.findFirst({ where: { profileId: p.profileId, stage: { in: ["SHORTLISTED", "PROPOSED", "INTERVIEW", "SELECTED"] } } }),
+      ]);
+      if (exists || busy) {
+        skipped++;
+        continue;
+      }
+      await prisma.pipelineEntry.create({
+        data: {
+          requirementId: p.requirementId,
+          profileId: p.profileId,
+          stage: "SHORTLISTED",
+          scoreAtAdd: p.score,
+          ownerId: req.user!.id,
+          notes: "No-fit recovery",
+        },
+      });
+      await prisma.requirement.updateMany({ where: { id: p.requirementId, status: "OPEN" }, data: { status: "SOURCING" } });
+      seen.add(p.profileId);
+      created++;
+    }
+    invalidatePool();
+    await audit(req.user!.id, "requirement.no_fit_recovery_apply", "Requirement", null, { created, skipped });
+    res.json({ created, skipped });
+  }),
+);
+
+requirementsRouter.get(
   "/:id",
   requirePermission("requirement:read"),
   h(async (req, res) => {

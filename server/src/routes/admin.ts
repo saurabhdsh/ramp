@@ -9,6 +9,7 @@ import { validate } from "../middleware/error.js";
 import { requirePermission } from "../middleware/auth.js";
 import { hashPassword } from "../services/auth/authService.js";
 import { getMatchConfig, saveMatchConfig } from "../services/settings/index.js";
+import { DEFAULT_NO_FIT_RECOVERY } from "../services/matching/engine.js";
 import { DEFAULT_SOP } from "../services/matching/sop.js";
 import { extractSopText } from "../services/matching/sopFile.js";
 import { readSop } from "../services/matching/sopInterpret.js";
@@ -143,6 +144,14 @@ const sopDocumentSchema = z.object({
   notApplied: z.array(z.string().max(400)).max(20),
 });
 
+const noFitRecoverySchema = z.object({
+  enabled: z.boolean(),
+  sop: sopSchema,
+  minMandatoryCoverage: z.number().min(0).max(1),
+  includeAllocated: z.boolean(),
+  includeStretch: z.boolean(),
+});
+
 adminRouter.put(
   "/settings",
   requirePermission("settings:write"),
@@ -157,6 +166,7 @@ adminRouter.put(
       includeStretch: z.boolean(),
       sop: sopSchema.optional(),
       sopDocument: sopDocumentSchema.nullable().optional(),
+      noFitRecovery: noFitRecoverySchema.optional(),
     }),
   ),
   h(async (req, res) => {
@@ -168,11 +178,30 @@ adminRouter.put(
       ...req.body,
       sop: req.body.sop ?? current.sop,
       sopDocument: req.body.sopDocument === undefined ? current.sopDocument : req.body.sopDocument,
+      noFitRecovery: req.body.noFitRecovery ?? current.noFitRecovery,
     };
     await saveMatchConfig(next);
     await audit(req.user!.id, "settings.match", "Setting", "match.config", { ...next, sopDocument: next.sopDocument ? { fileName: next.sopDocument.fileName } : null });
     const rm = await rematch();
     res.json({ ok: true, rematch: rm, config: await getMatchConfig() });
+  }),
+);
+
+/** Save only the No staffable fit recovery policy — does not rematch the whole book. */
+adminRouter.put(
+  "/settings/no-fit-recovery",
+  requirePermission("settings:write"),
+  validate(noFitRecoverySchema),
+  h(async (req, res) => {
+    const current = await getMatchConfig();
+    const noFitRecovery = {
+      ...DEFAULT_NO_FIT_RECOVERY,
+      ...req.body,
+      sop: { ...DEFAULT_NO_FIT_RECOVERY.sop, ...req.body.sop },
+    };
+    await saveMatchConfig({ ...current, noFitRecovery });
+    await audit(req.user!.id, "settings.no_fit_recovery", "Setting", "match.config", { noFitRecovery });
+    res.json({ ok: true, config: await getMatchConfig() });
   }),
 );
 

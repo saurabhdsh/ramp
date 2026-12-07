@@ -20,6 +20,15 @@ export type MatchWeights = {
   availability: number;
 };
 
+/** Looser policy used only for RGS that have zero Exact/Strong/Partial under the main rules. */
+export type NoFitRecovery = {
+  enabled: boolean;
+  sop: SopRules;
+  minMandatoryCoverage: number;
+  includeAllocated: boolean;
+  includeStretch: boolean;
+};
+
 export type MatchConfig = {
   weights: MatchWeights;
   thresholds: { exact: number; strong: number; partial: number };
@@ -33,6 +42,25 @@ export type MatchConfig = {
   /** Extra eligibility from Matching settings or an uploaded SOP. Defaults remove nobody. */
   sop: SopRules;
   sopDocument: SopDocument | null;
+  /** Separate criteria for recovering RGS with no staffable fit — does not change the main rematch. */
+  noFitRecovery: NoFitRecovery;
+};
+
+export const DEFAULT_NO_FIT_RECOVERY: NoFitRecovery = {
+  enabled: true,
+  sop: {
+    location: "flexible",
+    grade: "flexible",
+    gradeBands: 2,
+    experience: "tolerance",
+    experienceYears: 2,
+    mandatoryDirectOnly: false,
+    minProficiency: null,
+    pool: "standard",
+  },
+  minMandatoryCoverage: 0.35,
+  includeAllocated: true,
+  includeStretch: true,
 };
 
 export const DEFAULT_CONFIG: MatchConfig = {
@@ -45,6 +73,7 @@ export const DEFAULT_CONFIG: MatchConfig = {
   includeStretch: false,
   sop: DEFAULT_SOP,
   sopDocument: null,
+  noFitRecovery: DEFAULT_NO_FIT_RECOVERY,
 };
 
 export type RequirementInput = {
