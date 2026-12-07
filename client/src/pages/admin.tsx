@@ -593,7 +593,13 @@ export function SettingsPage() {
         title="No staffable fit recovery"
         actions={
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="ghost" onClick={() => setRecoveryRun((n) => n + 1)} disabled={recovery.isFetching}>
+            <Button
+              size="sm"
+              variant="ghost"
+              title="Scores only people who already share a mandatory skill — does not rematch the whole talent pool"
+              onClick={() => setRecoveryRun((n) => n + 1)}
+              disabled={recovery.isFetching}
+            >
               {recovery.isFetching ? "Finding matches…" : "Find recovery matches"}
             </Button>
             {editable && (
@@ -605,8 +611,9 @@ export function SettingsPage() {
         }
       >
         <p className="-mt-2 text-[12.5px] leading-relaxed text-[var(--ink-muted)]">
-          Separate from the main policy above. Use these looser rules only for RGS that currently show <span className="font-medium text-[var(--ink)]">No staffable fit</span>.
-          Main rematch totals stay under the primary criteria. Recovery finds people you can still shortlist, and tells you what to fix (skills, location, grade, and so on).
+          Separate from the main policy above. Use these looser rules only for RGS that currently show{" "}
+          <span className="font-medium text-[var(--ink)]">No staffable fit</span>. Main rematch totals stay under the primary criteria.{" "}
+          <span className="font-medium text-[var(--ink)]">Find recovery matches</span> only scores people who already share a mandatory skill with that RGS — it does not rematch the whole talent pool.
         </p>
         <div className="mt-3">
           <Toggle
