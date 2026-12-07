@@ -6,7 +6,7 @@ import { Card, ErrorState, MetricCard, PageHeader, PageLoading, PriorityBadge, f
 
 type Dash = {
   metrics: {
-    activeRgs: number; openPositions: number; pool: number; bench: number; releasing: number; allocated: number; notDeployable: number;
+    totalRgs: number; activeRgs: number; openPositions: number; pool: number; bench: number; releasing: number; allocated: number; notDeployable: number;
     rgsOpen: number; rgsInProgress: number; rgsProposed: number; offshore: number; onsite: number;
     exactCoverage: number; p1Open: number;
   };
@@ -66,10 +66,23 @@ export function DashboardPage() {
       <section className="space-y-3">
         <h2 className="text-[13px] font-semibold">Open RGS</h2>
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <Link to="/requirements" className="block"><MetricCard label="Open RGS" value={m.activeRgs} hint="Every active row on the Open RGS sheet. The Requirement Status cards are the values in that column." /></Link>
+          <Link to="/requirements" className="block">
+            <MetricCard
+              label="Total RGS"
+              value={m.totalRgs ?? m.activeRgs}
+              hint="Every row on the Open RGS sheet for this quarter, including Locked. Requirement Status cards below add up to this."
+            />
+          </Link>
+          <Link to="/requirements" className="block">
+            <MetricCard
+              label="Open RGS"
+              value={m.activeRgs}
+              hint="Active open demand excluding Locked. Matching and coverage use this set."
+            />
+          </Link>
           {(d.requirementStatuses ?? []).map((status) => (
             <Link key={status.label} to={`/requirements?requirementStatus=${encodeURIComponent(status.label)}`} className="block">
-              <MetricCard label={`Requirement Status ${status.label}`} value={status.count} hint="Requirement Status column on the Open RGS sheet. Included in Open RGS." />
+              <MetricCard label={`Requirement Status ${status.label}`} value={status.count} hint="Requirement Status column on the Open RGS sheet. Included in Total RGS." />
             </Link>
           ))}
           <MetricCard label="Offshore" value={m.offshore} hint="Onsite / Offshore = Offshore" />

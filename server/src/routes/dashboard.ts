@@ -187,6 +187,7 @@ dashboardRouter.get(
 
     const payload = {
       metrics: {
+        totalRgs: reqs.length,
         activeRgs: openReqs.length,
         openPositions: openReqs.length,
         pool,
