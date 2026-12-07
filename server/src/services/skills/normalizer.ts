@@ -86,6 +86,22 @@ export function parseAnnotations(piece: string): ParsedSkill {
     years = years ?? Number(inline[1]);
     token = token.replace(inline[0], " ");
   }
+  // TCS sheets often append the band on the skill itself: "Core Java E2", "Articulation L3"
+  const eBand = /\s+e\s*([0-5])\b$/i.exec(token);
+  if (eBand) {
+    proficiency = proficiency ?? Number(eBand[1]);
+    token = token.slice(0, eBand.index).trim();
+  }
+  const lBand = /\s+(?:l|level)\s*([1-5])\b$/i.exec(token);
+  if (lBand) {
+    proficiency = proficiency ?? Number(lBand[1]);
+    token = token.slice(0, lBand.index).trim();
+  }
+  // Practice prefix: "Digital : Kubernetes" → Kubernetes (same skill as k8s / kube)
+  const practice = /^([A-Za-z][A-Za-z0-9 +/&.-]{1,48})\s*:\s+(.+)$/.exec(token);
+  if (practice && practice[2].trim().length >= 2) {
+    token = practice[2].trim();
+  }
   token = token.replace(/\s+/g, " ").replace(FILLER, "").replace(/^[-•*·\s]+|[-•*·\s.]+$/g, "").trim();
   if (years !== undefined && proficiency === undefined) {
     proficiency = years >= 8 ? 5 : years >= 5 ? 4 : years >= 2 ? 3 : 2;

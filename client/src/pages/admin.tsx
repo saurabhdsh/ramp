@@ -11,6 +11,8 @@ type SkillRow = {
   related: { id: string; name: string; weight: number }[]; profiles: number; requirements: number;
 };
 
+type SkillStats = { total: number; needsReview: number; uncategorized: number; onOpenRgs: number };
+
 export function TaxonomyPage() {
   const qc = useQueryClient();
   const { can } = useAuth();
@@ -18,12 +20,23 @@ export function TaxonomyPage() {
   const [review, setReview] = useState(false);
   const [category, setCategory] = useState("");
   const [edit, setEdit] = useState<SkillRow | null>(null);
-  const list = useQuery({ queryKey: ["skills", q, review], queryFn: () => api<SkillRow[]>(`/api/skills?q=${encodeURIComponent(q)}&needsReview=${review}`) });
-  const all = useQuery({ queryKey: ["skills-all"], queryFn: () => api<SkillRow[]>(`/api/skills`) });
-  const reviewCount = all.data?.filter((s) => s.needsReview).length ?? 0;
-  const categories = [...new Set(all.data?.map((s) => s.category) ?? [])].sort();
+  const stats = useQuery({ queryKey: ["skills-stats"], queryFn: () => api<SkillStats>("/api/skills/stats") });
+  // Default list = confirmed taxonomy. Toggle shows the sheet-created review backlog.
+  const list = useQuery({
+    queryKey: ["skills", q, review],
+    queryFn: () =>
+      api<SkillRow[]>(
+        `/api/skills?q=${encodeURIComponent(q)}&needsReview=${review ? "true" : "false"}&take=${review ? 2000 : 1000}`,
+      ),
+  });
+  const parents = useQuery({
+    queryKey: ["skills-parents"],
+    queryFn: () => api<SkillRow[]>(`/api/skills?needsReview=false&take=1000`),
+  });
+  const reviewCount = stats.data?.needsReview ?? 0;
+  const categories = [...new Set((review ? list.data : parents.data)?.map((s) => s.category) ?? [])].sort();
   const shown = (list.data ?? []).filter((s) => !category || s.category === category);
-  const onOpenRgs = all.data?.filter((s) => s.requirements > 0).length ?? 0;
+  const editorSkills = parents.data ?? list.data ?? [];
 
   return (
     <div className="space-y-6">
@@ -33,11 +46,24 @@ export function TaxonomyPage() {
         subtitle="One skill for every spelling on the sheets. K8s, Kubernetes and kube are the same skill. Counts are available people and open RGS."
       />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <MetricCard label="Skills" value={all.data?.length ?? "—"} />
-        <MetricCard label="Needs review" value={reviewCount} tone={reviewCount ? "warn" : "good"} hint="Created from a sheet and not confirmed" />
-        <MetricCard label="Uncategorized" value={all.data?.filter((s) => s.category === "Uncategorized").length ?? "—"} />
-        <MetricCard label="On open RGS" value={all.isLoading ? "—" : onOpenRgs} hint="Used as a mandatory or desired skill" />
+        <MetricCard label="Skills" value={stats.isLoading ? "—" : stats.data?.total ?? "—"} />
+        <MetricCard
+          label="Needs review"
+          value={stats.isLoading ? "—" : reviewCount}
+          tone={reviewCount ? "warn" : "good"}
+          hint="Created from a sheet and not confirmed"
+        />
+        <MetricCard label="Uncategorized" value={stats.isLoading ? "—" : stats.data?.uncategorized ?? "—"} />
+        <MetricCard
+          label="On open RGS"
+          value={stats.isLoading ? "—" : stats.data?.onOpenRgs ?? "—"}
+          hint="Used as a mandatory or desired skill"
+        />
       </div>
+      <p className="text-[12px] text-[var(--ink-muted)]">
+        The list below shows the <span className="font-medium text-[var(--ink)]">confirmed taxonomy</span> by default. Turn on{" "}
+        <span className="font-medium text-[var(--ink)]">Needs review</span> to work through sheet-created duplicates (for example Core Java E2 or Digital : Kubernetes) — merge them into the canonical skill.
+      </p>
       <div className="flex flex-wrap items-center gap-3">
         <input className={inputClass + " w-72"} placeholder="Name, alias, or category…" value={q} onChange={(e) => setQ(e.target.value)} />
         <select className={selectClass + " w-52"} value={category} onChange={(e) => setCategory(e.target.value)}>
@@ -46,7 +72,7 @@ export function TaxonomyPage() {
             <option key={c} value={c}>{c}</option>
           ))}
         </select>
-        <Toggle checked={review} onChange={setReview} label={`Needs review (${reviewCount})`} />
+        <Toggle checked={review} onChange={setReview} label={`Needs review (${reviewCount.toLocaleString()})`} />
       </div>
       <div className="grid gap-6 xl:grid-cols-[1fr_380px]">
         <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-white">
@@ -100,7 +126,27 @@ export function TaxonomyPage() {
             </table>
           )}
         </div>
-        <div>{edit && can("skill:write") ? <SkillEditor key={edit.id} skill={edit} all={all.data ?? []} onSaved={() => { qc.invalidateQueries({ queryKey: ["skills"] }); qc.invalidateQueries({ queryKey: ["skills-all"] }); setEdit(null); }} /> : <Card title="Edit a skill"><p className="text-[12px] text-[var(--ink-muted)]">Select a skill to edit its aliases, parent, category, transferable skills, or merge a duplicate into it.</p></Card>}</div>
+        <div>
+          {edit && can("skill:write") ? (
+            <SkillEditor
+              key={edit.id}
+              skill={edit}
+              all={editorSkills}
+              onSaved={() => {
+                qc.invalidateQueries({ queryKey: ["skills"] });
+                qc.invalidateQueries({ queryKey: ["skills-stats"] });
+                qc.invalidateQueries({ queryKey: ["skills-parents"] });
+                setEdit(null);
+              }}
+            />
+          ) : (
+            <Card title="Edit a skill">
+              <p className="text-[12px] text-[var(--ink-muted)]">
+                Select a skill to edit its aliases, parent, category, transferable skills, or merge a duplicate into it.
+              </p>
+            </Card>
+          )}
+        </div>
       </div>
     </div>
   );

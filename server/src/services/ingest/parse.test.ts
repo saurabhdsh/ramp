@@ -16,6 +16,9 @@ describe("parsers", () => {
     expect(parseYears("8-10 Yrs")).toBe(8);
     expect(parseAnnotations("Generative AI [E3 5 Yrs]")).toMatchObject({ token: "Generative AI", proficiency: 3, years: 5 });
     expect(parseAnnotations("RAG [E2 3 Yrs]")).toMatchObject({ token: "RAG", proficiency: 2, years: 3 });
+    expect(parseAnnotations("Core Java E2")).toMatchObject({ token: "Core Java", proficiency: 2 });
+    expect(parseAnnotations("Articulation L3")).toMatchObject({ token: "Articulation", proficiency: 3 });
+    expect(parseAnnotations("Digital : Kubernetes")).toMatchObject({ token: "Kubernetes" });
   });
   it("dates in RMG formats", () => {
     expect(parseDate("15-Jan-2027")?.toISOString().slice(0, 10)).toBe("2027-01-15");

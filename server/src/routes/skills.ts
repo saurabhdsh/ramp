@@ -16,12 +16,29 @@ import { invalidatePool, rematch, ACTIVE_RGS_STATUSES } from "../services/matchi
 export const skillsRouter = Router();
 
 skillsRouter.get(
+  "/stats",
+  requirePermission("profile:read"),
+  h(async (_req, res) => {
+    const [total, needsReview, uncategorized, onOpenRgs] = await Promise.all([
+      prisma.skill.count(),
+      prisma.skill.count({ where: { needsReview: true } }),
+      prisma.skill.count({ where: { category: "Uncategorized" } }),
+      prisma.skill.count({
+        where: { requirementSkills: { some: { requirement: qReq({ status: { in: [...ACTIVE_RGS_STATUSES] } }) } } },
+      }),
+    ]);
+    res.json({ total, needsReview, uncategorized, onOpenRgs });
+  }),
+);
+
+skillsRouter.get(
   "/",
   requirePermission("profile:read"),
   h(async (req, res) => {
     const q = String(req.query.q ?? "").trim();
     const where: Prisma.SkillWhereInput = {};
     if (req.query.needsReview === "true") where.needsReview = true;
+    else if (req.query.needsReview === "false") where.needsReview = false;
     if (req.query.category) where.category = String(req.query.category);
     if (q) {
       const like = `%${q.replace(/[%_\\]/g, "")}%`;
@@ -30,10 +47,14 @@ skillsRouter.get(
       );
       where.id = { in: found.map((r) => r.id) };
     }
+    const take = Math.min(5000, Math.max(50, Number(req.query.take ?? 500) || 500));
     const rows = await prisma.skill.findMany({
       where,
-      orderBy: [{ needsReview: "desc" }, { category: "asc" }, { name: "asc" }],
-      take: 2000,
+      // Confirmed taxonomy first; review backlog only when explicitly filtered.
+      orderBy: where.needsReview === true
+        ? [{ name: "asc" }]
+        : [{ needsReview: "asc" }, { category: "asc" }, { name: "asc" }],
+      take,
       include: {
         parent: { select: { id: true, name: true } },
         relatedFrom: { include: { to: { select: { name: true } } } },
