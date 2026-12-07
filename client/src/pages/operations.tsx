@@ -47,7 +47,7 @@ export function AllocationPage() {
       <PageHeader
         eyebrow="Fulfilment"
         title="Allocation planner"
-        subtitle="Each person is assigned once. Open seats on a P1 are filled before a P2, and an exact fit is chosen before a strong one. The whole talent pool is considered."
+        subtitle="Each person is assigned once. Open seats on a P1 are filled before a P2, and an exact fit is chosen before a strong one. Uses the latest rematched shortlists (already scored against the full pool)."
         actions={
           <>
             <select className={selectClass + " w-52"} value={minTier} onChange={(e) => setMinTier(e.target.value as never)}>
@@ -61,7 +61,12 @@ export function AllocationPage() {
           </>
         }
       />
-      {!run && <EmptyState title="Plan the whole open portfolio in one pass" body="Run the planner to propose one profile per open position across every active RGS. Nothing changes until you apply the plan." />}
+      {!run && (
+        <EmptyState
+          title="Plan the whole open portfolio in one pass"
+          body="Run the planner to propose one profile per open position across every active RGS from the latest rematch. Nothing changes until you apply the plan. If fits look stale, rematch from Imports or Matching settings first."
+        />
+      )}
       {plan.error && <ErrorState error={plan.error} />}
       {plan.data && (
         <>
