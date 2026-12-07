@@ -851,7 +851,14 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
   // Pool / available-people questions must not be stolen by lifecycle location parsing
   // ("people in the talent pool" used to look like a city filter over Open RGS).
   const lifeFilter =
-    !handled && noNamedId && intent.kind !== "POOL" && intent.kind !== "SEARCH_PROFILES" && intent.kind !== "SKILL_SUPPLY" && !isTalentPoolAsk(question)
+    !handled &&
+    noNamedId &&
+    intent.kind !== "POOL" &&
+    intent.kind !== "SEARCH_PROFILES" &&
+    intent.kind !== "SKILL_SUPPLY" &&
+    intent.kind !== "GAP_RGS" &&
+    intent.kind !== "OVERVIEW" &&
+    !isTalentPoolAsk(question)
       ? parseLifecycleAsk(question)
       : null;
   if (lifeFilter && hasLifecycleSignal(lifeFilter)) {

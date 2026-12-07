@@ -175,6 +175,23 @@ export function lifecycleWhere(filter: LifecycleAskFilter, quarterId?: string | 
   return AND.length ? { AND } : {};
 }
 
+/**
+ * Bare "open requirements" is not enough — that is normal Open RGS listing/overview.
+ * Lifecycle path needs a real multi-dimensional signal (won, proposal, offer, etc.).
+ */
 export function hasLifecycleSignal(filter: LifecycleAskFilter): boolean {
-  return Object.values(filter).some((v) => v !== undefined && v !== false && v !== null && v !== "");
+  return Boolean(
+    filter.commercialWon ||
+      filter.confirmed ||
+      filter.hasProposal ||
+      filter.noActiveProposal ||
+      filter.recalledProposal ||
+      filter.offerStage ||
+      filter.functionalRoleDiffers ||
+      filter.experienceInconsistent ||
+      filter.staffingContext ||
+      filter.serviceArea ||
+      filter.skillHint ||
+      (filter.locationHint && (filter.demandOpen || filter.deliveryOffshore)),
+  );
 }

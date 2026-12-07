@@ -16,4 +16,9 @@ describe("lifecycle ask parsing", () => {
     expect(filter.noActiveProposal).toBe(true);
     expect(hasLifecycleSignal(filter)).toBe(true);
   });
+
+  it("does not treat a plain open-RGS count as lifecycle", () => {
+    expect(hasLifecycleSignal(parseLifecycleAsk("How many open requirements from Humana"))).toBe(false);
+    expect(hasLifecycleSignal(parseLifecycleAsk("How many open RGS"))).toBe(false);
+  });
 });
