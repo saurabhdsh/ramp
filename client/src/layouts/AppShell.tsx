@@ -145,7 +145,7 @@ export function AppShell() {
           <nav className="flex flex-col gap-4 overflow-y-auto px-2 pb-4" style={{ flex: "1 1 0", minHeight: 0 }}>
             {SECTIONS.map((s) => (
               <div key={s.title}>
-                <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--ink-faint)]">{s.title}</div>
+                <div className="px-3 pb-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--ink)]">{s.title}</div>
                 <div className="flex flex-col gap-0.5">
                   {s.links
                     .filter((l) => !l.perm || can(l.perm))
