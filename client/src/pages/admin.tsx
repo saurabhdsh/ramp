@@ -275,6 +275,7 @@ type RecoveryPreview = {
   enabled: boolean;
   totalNoFit: number;
   reviewed: number;
+  rgsQuery?: string | null;
   portfolioGuidance: { action: string; why: string; count: number }[];
   rows: {
     requirementId: string;
@@ -283,6 +284,7 @@ type RecoveryPreview = {
     account: string | null;
     location: string | null;
     priority: string;
+    staffableFits?: number;
     blockers: { reason: string; count: number }[];
     guidance: string[];
     candidates: {
@@ -374,9 +376,13 @@ export function SettingsPage() {
     },
   });
   const [recoveryRun, setRecoveryRun] = useState(0);
+  const [recoveryRgsId, setRecoveryRgsId] = useState("");
   const recovery = useQuery({
-    queryKey: ["no-fit-recovery", recoveryRun],
-    queryFn: () => api<RecoveryPreview>("/api/requirements/no-fit-recovery?limit=40"),
+    queryKey: ["no-fit-recovery", recoveryRun, recoveryRgsId],
+    queryFn: () =>
+      api<RecoveryPreview>(
+        `/api/requirements/no-fit-recovery?limit=40${recoveryRgsId.trim() ? `&rgsId=${encodeURIComponent(recoveryRgsId.trim())}` : ""}`,
+      ),
     enabled: recoveryRun > 0,
   });
   const saveRecovery = useMutation({
@@ -593,15 +599,30 @@ export function SettingsPage() {
         title="No staffable fit recovery"
         actions={
           <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="ghost"
-              title="Scores only people who already share a mandatory skill — does not rematch the whole talent pool"
-              onClick={() => setRecoveryRun((n) => n + 1)}
-              disabled={recovery.isFetching}
+            <form
+              className="flex flex-wrap items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setRecoveryRun((n) => n + 1);
+              }}
             >
-              {recovery.isFetching ? "Finding matches…" : "Find recovery matches"}
-            </Button>
+              <input
+                className={inputClass + " w-44"}
+                placeholder="RGS ID from Requirements"
+                value={recoveryRgsId}
+                onChange={(e) => setRecoveryRgsId(e.target.value)}
+                title="Paste an RGS ID from the Requirements list to recover that demand"
+              />
+              <Button
+                size="sm"
+                variant="ghost"
+                type="submit"
+                title="Scores only people who already share a mandatory skill — does not rematch the whole talent pool"
+                disabled={recovery.isFetching}
+              >
+                {recovery.isFetching ? "Finding matches…" : "Find recovery matches"}
+              </Button>
+            </form>
             {editable && (
               <Button size="sm" variant="soft" onClick={() => saveRecovery.mutate()} disabled={saveRecovery.isPending}>
                 {saveRecovery.isPending ? "Saving…" : "Save recovery settings"}
@@ -766,9 +787,18 @@ export function SettingsPage() {
           <div className="mt-5 space-y-4 border-t border-[var(--line-soft)] pt-4">
             <div className="grid gap-3 sm:grid-cols-3">
               <MetricCard label="No staffable fit RGS" value={recovery.data.totalNoFit} tone={recovery.data.totalNoFit ? "warn" : "good"} />
-              <MetricCard label="Reviewed here" value={recovery.data.reviewed} hint="Priority-ordered sample" />
+              <MetricCard
+                label="Reviewed here"
+                value={recovery.data.reviewed}
+                hint={recovery.data.rgsQuery ? `Search: ${recovery.data.rgsQuery}` : "Priority-ordered sample"}
+              />
               <MetricCard label="With a recovery pick" value={recoveryPicks} tone={recoveryPicks ? "good" : "warn"} />
             </div>
+            {recovery.data.rgsQuery && recovery.data.reviewed === 0 && (
+              <p className="text-[13px] text-[#b42318]">
+                No active RGS matched “{recovery.data.rgsQuery}”. Check the ID on Requirements (RGS) and try again.
+              </p>
+            )}
             <div>
               <div className="mb-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-[var(--ink-muted)]">What you should do</div>
               <ul className="space-y-2 text-[13px]">
@@ -824,6 +854,9 @@ export function SettingsPage() {
                         <div className="mt-0.5 text-[12px]">{row.title}</div>
                         <div className="text-[11px] text-[var(--ink-muted)]">
                           {[row.account, row.location].filter(Boolean).join(" · ") || "—"}
+                          {typeof row.staffableFits === "number" && row.staffableFits > 0
+                            ? ` · ${row.staffableFits} staffable under main rules`
+                            : ""}
                         </div>
                       </td>
                       <td className={td}>

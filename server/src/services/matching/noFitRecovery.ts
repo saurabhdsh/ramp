@@ -38,6 +38,7 @@ export type RecoveryRow = {
   account: string | null;
   location: string | null;
   priority: string;
+  staffableFits: number;
   blockers: { reason: string; count: number }[];
   guidance: string[];
   candidates: RecoveryCandidate[];
@@ -159,9 +160,10 @@ function leanBlockers(
   return top.slice(0, 5);
 }
 
-export async function listNoFitRecovery(opts: { limit?: number; perRgs?: number } = {}) {
+export async function listNoFitRecovery(opts: { limit?: number; perRgs?: number; rgsId?: string } = {}) {
   const limit = opts.limit ?? 40;
   const perRgs = opts.perRgs ?? 3;
+  const rgsQuery = opts.rgsId?.trim() ?? "";
   const quarterId = activeQuarterId();
   const base = await getMatchConfig();
   const cfg = recoveryConfig(base);
@@ -175,14 +177,26 @@ export async function listNoFitRecovery(opts: { limit?: number; perRgs?: number 
     poolPartial: 0,
   };
 
+  // Search by RGS ID (as shown on Requirements) — can target one demand even outside the no-fit sample.
+  const searchWhere: Prisma.RequirementWhereInput | null = rgsQuery
+    ? {
+        status: { in: [...ACTIVE_RGS_STATUSES] },
+        ...(quarterId ? { quarterId } : {}),
+        OR: [
+          { rgsId: { equals: rgsQuery, mode: "insensitive" } },
+          { rgsId: { contains: rgsQuery, mode: "insensitive" } },
+        ],
+      }
+    : null;
+
   const [totalNoFit, poolSize, reqs] = await Promise.all([
     prisma.requirement.count({ where: noFitWhere }),
     prisma.profile.count({ where: { isActive: true, ...(quarterId ? { quarterId } : {}) } }),
     prisma.requirement.findMany({
-      where: noFitWhere,
+      where: searchWhere ?? noFitWhere,
       include: { skills: true },
       orderBy: [{ priority: "asc" }, { startDate: "asc" }],
-      take: limit,
+      take: searchWhere ? Math.min(20, limit) : limit,
     }),
   ]);
 
@@ -256,6 +270,14 @@ export async function listNoFitRecovery(opts: { limit?: number; perRgs?: number 
       });
     }
 
+    const staffableFits = r.poolExact + r.poolStrong + r.poolPartial;
+    if (staffableFits > 0 && !blockers.some((b) => b.reason.toLowerCase().includes("staffable"))) {
+      blockers.unshift({
+        reason: `Already has ${staffableFits} staffable fit(s) under main rules — recovery is optional`,
+        count: staffableFits,
+      });
+    }
+
     rows.push({
       requirementId: r.id,
       rgsId: r.rgsId,
@@ -263,7 +285,8 @@ export async function listNoFitRecovery(opts: { limit?: number; perRgs?: number 
       account: r.account,
       location: r.location,
       priority: r.priority,
-      blockers,
+      staffableFits,
+      blockers: blockers.slice(0, 5),
       guidance,
       candidates,
     });
@@ -282,6 +305,7 @@ export async function listNoFitRecovery(opts: { limit?: number; perRgs?: number 
     enabled: base.noFitRecovery.enabled,
     totalNoFit,
     reviewed: rows.length,
+    rgsQuery: rgsQuery || null,
     recovery: base.noFitRecovery,
     portfolioGuidance,
     rows,

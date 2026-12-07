@@ -160,7 +160,8 @@ requirementsRouter.get(
   h(async (req, res) => {
     const { listNoFitRecovery } = await import("../services/matching/noFitRecovery.js");
     const limit = Math.min(80, Math.max(5, Number(req.query.limit ?? 40) || 40));
-    res.json(await listNoFitRecovery({ limit, perRgs: 3 }));
+    const rgsId = String(req.query.rgsId ?? req.query.q ?? "").trim();
+    res.json(await listNoFitRecovery({ limit, perRgs: 3, rgsId: rgsId || undefined }));
   }),
 );
 
