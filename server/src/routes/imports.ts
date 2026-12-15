@@ -122,6 +122,48 @@ importsRouter.get(
   }),
 );
 
+/** Latest background matching job for the active quarter (survives page refresh). */
+importsRouter.get(
+  "/matching/active",
+  requirePermission("import:write", "requirement:read", "dashboard:read"),
+  h(async (_req, res) => {
+    const quarterId = activeQuarterId();
+    const recent = await prisma.importBatch.findMany({
+      where: quarterId ? { quarterId } : {},
+      orderBy: { createdAt: "desc" },
+      take: 15,
+      select: { id: true, intelligenceSummary: true },
+    });
+    const statusOf = (row: { intelligenceSummary: unknown }) => {
+      const s = row.intelligenceSummary;
+      if (!s || typeof s !== "object") return null;
+      const status = (s as { matchingStatus?: unknown }).matchingStatus;
+      return typeof status === "string" ? status : null;
+    };
+    for (const row of recent) {
+      const status = statusOf(row);
+      if (status === "running" || status === "queued") {
+        const progress = await getImportMatchingProgress(row.id);
+        res.json(progress ?? { status: "none" });
+        return;
+      }
+    }
+    for (const row of recent) {
+      const status = statusOf(row);
+      if (status !== "done" && status !== "failed") continue;
+      const s = row.intelligenceSummary as { matchingFinishedAt?: string };
+      const finishedAt = s.matchingFinishedAt ? new Date(s.matchingFinishedAt).getTime() : 0;
+      // Keep the result visible for 30 minutes after refresh
+      if (finishedAt && Date.now() - finishedAt < 30 * 60_000) {
+        const progress = await getImportMatchingProgress(row.id);
+        res.json(progress ?? { status: "none" });
+        return;
+      }
+    }
+    res.json({ status: "none" });
+  }),
+);
+
 importsRouter.post(
   "/reset",
   requirePermission("settings:write"),

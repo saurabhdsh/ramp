@@ -463,30 +463,39 @@ type MatchingProgress = {
 /** Live “Matched X of Y RGS” while background rematch runs after Talent Pool / large imports. */
 function BackgroundMatchingProgress({
   batchId,
-  deactivated,
-  closed,
+  deactivated = 0,
+  closed = 0,
+  useActiveEndpoint = false,
 }: {
-  batchId: string;
-  deactivated: number;
-  closed: number;
+  batchId?: string;
+  deactivated?: number;
+  closed?: number;
+  /** After refresh, poll the active-quarter matching job instead of a remembered batch id. */
+  useActiveEndpoint?: boolean;
 }) {
   const qc = useQueryClient();
   const progress = useQuery({
-    queryKey: ["import-matching", batchId],
-    queryFn: () => api<MatchingProgress>(`/api/imports/${batchId}/matching`),
+    queryKey: useActiveEndpoint ? ["import-matching", "active"] : ["import-matching", batchId],
+    queryFn: () =>
+      useActiveEndpoint
+        ? api<MatchingProgress | { status: "none" }>("/api/imports/matching/active")
+        : api<MatchingProgress>(`/api/imports/${batchId}/matching`),
+    enabled: useActiveEndpoint || Boolean(batchId),
     refetchInterval: (q) => {
-      const s = q.state.data?.status;
+      const s = q.state.data && "status" in q.state.data ? q.state.data.status : undefined;
       return s === "running" || s === "queued" ? 2000 : false;
     },
   });
 
-  const data = progress.data;
-  const done = data?.done ?? 0;
-  const total = data?.total ?? 0;
-  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : data?.status === "done" ? 100 : 8;
-  const running = !data || data.status === "running" || data.status === "queued";
+  const raw = progress.data;
+  if (!raw || raw.status === "none") return null;
+  const data = raw as MatchingProgress;
+  const done = data.done ?? 0;
+  const total = data.total ?? 0;
+  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : data.status === "done" ? 100 : 8;
+  const running = data.status === "running" || data.status === "queued";
 
-  if (data?.status === "done") {
+  if (data.status === "done") {
     return (
       <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-3 text-[12px] text-emerald-800">
         <div className="font-semibold">Matching complete</div>
@@ -518,7 +527,7 @@ function BackgroundMatchingProgress({
     );
   }
 
-  if (data?.status === "failed") {
+  if (data.status === "failed") {
     return (
       <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-800">
         Sheet was saved, but background matching failed{data.error ? `: ${data.error}` : "."} Re-import the pool or rematch from Matching settings.
@@ -537,7 +546,7 @@ function BackgroundMatchingProgress({
       <div className="mt-1 text-[#0058ae]/90">
         {running
           ? total > 0
-            ? `Matched ${done.toLocaleString()} of ${total.toLocaleString()} open RGS${data?.poolSize ? ` against ${data.poolSize.toLocaleString()} people` : ""}. Exact / Strong / Partial counts update as this finishes.`
+            ? `Matched ${done.toLocaleString()} of ${total.toLocaleString()} open RGS${data.poolSize ? ` against ${data.poolSize.toLocaleString()} people` : ""}. Exact / Strong / Partial counts update as this finishes.`
             : "Sheet saved — starting match against the talent pool…"
           : null}
       </div>
@@ -978,6 +987,8 @@ export function ImportsPage() {
         </p>
       )}
       {reset.error && <ErrorState error={reset.error} />}
+      {/* Survives browser refresh — matching keeps running on the server */}
+      <BackgroundMatchingProgress useActiveEndpoint />
       <Card title="Quarters">
         <p className="mb-4 text-[12px] text-[var(--ink-muted)]">The year is the financial year. Q1 is April–June, Q2 July–September, Q3 October–December, and Q4 January–March. The sheets already in RAMP are Q3 27.</p>
         <div className="mb-4 flex flex-wrap items-end gap-2">
