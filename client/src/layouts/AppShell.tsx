@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CommandPalette, openPalette } from "./CommandPalette";
 import { useAuth, type Role } from "../stores/auth";
 import { Avatar, selectClass } from "../components/ui";
+import { MatchingProgressHeaderStrip } from "../components/MatchingProgressBanner";
 import { api } from "../lib/api";
 
 const ROLE_LABELS: Record<Role, string> = {
@@ -193,30 +194,33 @@ export function AppShell() {
         </aside>
 
         <div className="flex min-w-0 flex-col">
-          <header className="sticky top-0 z-30 flex items-center gap-4 border-b border-[var(--line)] bg-white/80 px-8 py-3 backdrop-blur-xl">
-            <div className="text-[13px] font-medium text-[var(--ink-muted)]">Resource management operations</div>
-            <QuarterSwitch />
-            <div className="flex-1" />
-            <form
-              className="hidden w-[420px] items-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--bg-muted)] px-3 py-1.5 md:flex"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (q.trim()) nav(`/ask?q=${encodeURIComponent(q.trim())}`);
-                setQ("");
-              }}
-            >
-              <Sparkles size={14} className="text-[var(--accent)]" />
-              <input
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                placeholder="Ask: exact profiles for RGS 4519209…"
-                className="w-full bg-transparent text-[13px] outline-none placeholder:text-[var(--ink-faint)]"
-              />
-            </form>
-            <button onClick={openPalette} className="flex items-center gap-2 rounded-lg border border-[var(--line)] px-2.5 py-1.5 text-[12px] text-[var(--ink-muted)] hover:bg-[var(--bg-muted)]">
-              <Search size={13} /> Search <kbd className="font-mono text-[10px]">⌘K</kbd>
-            </button>
-          </header>
+          <div className="sticky top-0 z-30">
+            <header className="flex items-center gap-4 border-b border-[var(--line)] bg-white/80 px-8 py-3 backdrop-blur-xl">
+              <div className="text-[13px] font-medium text-[var(--ink-muted)]">Resource management operations</div>
+              <QuarterSwitch />
+              <div className="flex-1" />
+              <form
+                className="hidden w-[420px] items-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--bg-muted)] px-3 py-1.5 md:flex"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (q.trim()) nav(`/ask?q=${encodeURIComponent(q.trim())}`);
+                  setQ("");
+                }}
+              >
+                <Sparkles size={14} className="text-[var(--accent)]" />
+                <input
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  placeholder="Ask: exact profiles for RGS 4519209…"
+                  className="w-full bg-transparent text-[13px] outline-none placeholder:text-[var(--ink-faint)]"
+                />
+              </form>
+              <button onClick={openPalette} className="flex items-center gap-2 rounded-lg border border-[var(--line)] px-2.5 py-1.5 text-[12px] text-[var(--ink-muted)] hover:bg-[var(--bg-muted)]">
+                <Search size={13} /> Search <kbd className="font-mono text-[10px]">⌘K</kbd>
+              </button>
+            </header>
+            <MatchingProgressHeaderStrip />
+          </div>
           <main className="flex-1 px-8 py-8">
             <Outlet />
           </main>
