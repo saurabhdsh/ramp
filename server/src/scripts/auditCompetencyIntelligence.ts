@@ -544,7 +544,7 @@ async function auditFiles(): Promise<AuditReport> {
               category: heldPs.isPrimary ? "PRIMARY" : "SECONDARY",
               proficiencyFramework: "E",
               proficiencyLevel: heldPs.proficiency,
-              proficiencyCode: heldPs.proficiencyCode,
+              proficiencyCode: heldPs.proficiencyCode ?? null,
               experience: {
                 rawValue: heldPs.years != null ? `${heldPs.years} Yrs` : null,
                 minimumYears: heldPs.years,
