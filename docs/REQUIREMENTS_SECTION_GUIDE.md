@@ -64,7 +64,7 @@ At the top of the page you can:
 ### What each column means
 
 1. **RGS** — ID, priority, and account  
-2. **Role & skills** — title plus mandatory and desired skill chips  
+2. **Role & skills** — title plus **Primary Skills**, **Proficiency Skills**, and **Secondary Skills** (with E-band when known)  
 3. **Location / experience** — place(s), years, grade  
 4. **Need by** — required start date  
 5. **Staffable fits** — how many Exact + Strong + Partial people fit  

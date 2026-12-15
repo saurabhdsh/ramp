@@ -18,20 +18,126 @@ import type { MatchOutcome } from "../services/matching/engine.js";
 import { persistRequirementIntelligence, persistIntelligenceForQuarter, generateIntelligenceAudit, dictionaryCoverage } from "../services/intelligence/index.js";
 import { OPEN_RGS_HEADERS } from "../services/ask/columns.js";
 import { activeQuarterId } from "../services/quarters/context.js";
+import { parseCompetencyToken, splitCompetencyCell } from "../services/competency/index.js";
+import type { CompetencyCategory } from "../services/competency/types.js";
+
+type StoredSkill = { importance: string; minProficiency: number | null; skill: { name: string } };
+type SkillIndex = Awaited<ReturnType<typeof getSkillIndex>>;
 
 function shownSkills(
   skills: { minProficiency: number | null; skill: { name: string } }[],
   phrases: string[],
-  index: Awaited<ReturnType<typeof getSkillIndex>> | null,
+  index: SkillIndex | null,
   limit: number,
 ) {
   const tagged = skills.map((skill) => ({
     name: skill.skill.name,
+    proficiency: skill.minProficiency != null ? `E${skill.minProficiency}` : null,
+    label:
+      skill.minProficiency != null ? `${skill.skill.name} E${skill.minProficiency}` : skill.skill.name,
     matched: Boolean(index && phrases.some((phrase) => asksPhrase(skill.skill.name, skill.minProficiency, phrase, index))),
   }));
   const matched = tagged.filter((skill) => skill.matched);
   const rest = tagged.filter((skill) => !skill.matched);
   return [...matched, ...rest].slice(0, Math.max(limit, matched.length));
+}
+
+function sheetRawCell(raw: unknown, key: string): string | null {
+  if (!raw || typeof raw !== "object") return null;
+  const v = (raw as Record<string, unknown>)[key];
+  if (v === null || v === undefined) return null;
+  const s = String(v).trim();
+  if (!s || /^(not available|n\/a|na|nil|none|tbd|-)$/i.test(s)) return null;
+  return s;
+}
+
+function findStored(skills: StoredSkill[], name: string): StoredSkill | undefined {
+  const n = name.toLowerCase();
+  return (
+    skills.find((s) => s.skill.name.toLowerCase() === n) ??
+    skills.find((s) => n.includes(s.skill.name.toLowerCase()) || s.skill.name.toLowerCase().includes(n))
+  );
+}
+
+/** Chips from a sheet cell via competency parser (same split/proficiency rules as import). */
+function chipsFromCompetencyCell(
+  cell: string | null,
+  category: CompetencyCategory,
+  sourceColumn: string,
+  skills: StoredSkill[],
+  phrases: string[],
+  index: SkillIndex | null,
+  limit: number,
+) {
+  const parsed = splitCompetencyCell(cell)
+    .map((piece) => parseCompetencyToken(piece, category, sourceColumn))
+    .filter((c) => c.normalizedName);
+  const tagged = parsed.map((c) => {
+    const stored = findStored(skills, c.normalizedName) ?? findStored(skills, c.originalName);
+    const level = stored?.minProficiency ?? c.proficiencyLevel;
+    const proficiency = c.proficiencyCode ?? (level != null ? `E${level}` : null);
+    const name = stored?.skill.name ?? c.normalizedName;
+    return {
+      name,
+      proficiency,
+      label: proficiency ? `${name} ${proficiency}` : name,
+      matched: Boolean(index && phrases.some((phrase) => asksPhrase(name, level, phrase, index))),
+    };
+  });
+  const matched = tagged.filter((s) => s.matched);
+  const rest = tagged.filter((s) => !s.matched);
+  return [...matched, ...rest].slice(0, Math.max(limit, matched.length));
+}
+
+/**
+ * Primary / Proficiency (microskill) / Secondary from Open RGS columns,
+ * using the competency parser (Column C + Microskill + Secondary).
+ */
+function splitRequirementSkillGroups(
+  skills: StoredSkill[],
+  raw: unknown,
+  phrases: string[],
+  index: SkillIndex | null,
+) {
+  const primaryText = sheetRawCell(raw, "Primary Competency Proficiency Details");
+  const microskillsText = sheetRawCell(raw, "Microskill Proficiency Dtls");
+  const secondaryText = sheetRawCell(raw, "Secondary Competency");
+  const mandatory = skills.filter((s) => s.importance === "MANDATORY");
+  const desired = skills.filter((s) => s.importance === "DESIRED");
+
+  let primary = chipsFromCompetencyCell(primaryText, "PRIMARY", "C", skills, phrases, index, 4);
+  let microskills = chipsFromCompetencyCell(microskillsText, "OTHER", "Microskill", skills, phrases, index, 6);
+  let secondary = chipsFromCompetencyCell(secondaryText, "SECONDARY", "Secondary", skills, phrases, index, 4);
+
+  // Fallback when raw cells missing (manual/AI skills only): legacy mandatory/desired split
+  if (!primary.length && !microskills.length && !secondary.length) {
+    primary = shownSkills(mandatory.slice(0, 1), phrases, index, 1);
+    microskills = shownSkills(mandatory.slice(1), phrases, index, 5);
+    secondary = shownSkills(desired, phrases, index, 3);
+  } else {
+    if (!primary.length && mandatory.length) primary = shownSkills(mandatory.slice(0, 1), phrases, index, 1);
+    if (!microskills.length && mandatory.length > 1) {
+      const primaryNames = new Set(primary.map((p) => p.name.toLowerCase()));
+      microskills = shownSkills(
+        mandatory.filter((s) => !primaryNames.has(s.skill.name.toLowerCase())),
+        phrases,
+        index,
+        5,
+      );
+    }
+    if (!secondary.length && desired.length) secondary = shownSkills(desired, phrases, index, 3);
+  }
+
+  return {
+    primary,
+    microskills,
+    secondary,
+    mandatory: shownSkills(mandatory, phrases, index, 5),
+    desired: shownSkills(desired, phrases, index, 3),
+    primaryRaw: primaryText,
+    microskillsRaw: microskillsText,
+    secondaryRaw: secondaryText,
+  };
 }
 
 export const requirementsRouter = Router();
@@ -112,8 +218,7 @@ requirementsRouter.get(
         staffingContext: r.staffingContext,
         matchReady: r.matchReady,
         needsReview: r.needsReview,
-        mandatory: shownSkills(r.skills.filter((s) => s.importance === "MANDATORY"), searchPhrases, index, 5),
-        desired: shownSkills(r.skills.filter((s) => s.importance === "DESIRED"), searchPhrases, index, 3),
+        ...splitRequirementSkillGroups(r.skills, r.raw, searchPhrases, index),
         exact: r.poolExact,
         strong: r.poolStrong,
         partial: r.poolPartial,

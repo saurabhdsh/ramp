@@ -36,9 +36,16 @@ function LocationPlaces({ location, empty = "Any" }: { location: string | null |
   );
 }
 
+type SkillChipRow = { name: string; label?: string; proficiency?: string | null; matched?: boolean };
+
 type RgsRow = {
   id: string; rgsId: string; title: string; account: string | null; location: string | null; experience: string; grade: string | null;
-  positions: number; filled: number; startDate: string | null; priority: string; status: string; requirementStatus?: string; mandatory: { name: string; matched?: boolean }[]; desired: { name: string; matched?: boolean }[];
+  positions: number; filled: number; startDate: string | null; priority: string; status: string; requirementStatus?: string;
+  primary?: SkillChipRow[];
+  microskills?: SkillChipRow[];
+  secondary?: SkillChipRow[];
+  mandatory: SkillChipRow[];
+  desired: SkillChipRow[];
   exact: number; strong: number; partial: number; bestScore: number | null; pipeline: number;
 };
 
@@ -175,13 +182,30 @@ export function RequirementsPage() {
                   </td>
                   <td className={td}>
                     <div className="font-medium">{r.title}</div>
-                    <div className="mt-1 flex max-w-[420px] flex-wrap gap-1">
-                      {r.mandatory.map((s) => (
-                        <SkillChip key={s.name} name={s.name} kind={s.matched ? "matched" : "mandatory"} title={s.matched ? "Matched" : undefined} />
-                      ))}
-                      {r.desired.map((s) => (
-                        <SkillChip key={s.name} name={s.name} kind={s.matched ? "matched" : "desired"} title={s.matched ? "Matched" : undefined} />
-                      ))}
+                    <div className="mt-1.5 max-w-[460px] space-y-1.5">
+                      {(
+                        [
+                          ["Primary Skills", r.primary?.length ? r.primary : r.mandatory.slice(0, 1), "mandatory" as const],
+                          ["Proficiency Skills", r.microskills?.length ? r.microskills : r.mandatory.slice(1), "mandatory" as const],
+                          ["Secondary Skills", r.secondary?.length ? r.secondary : r.desired, "desired" as const],
+                        ] as const
+                      ).map(([label, skills, kind]) =>
+                        skills.length ? (
+                          <div key={label}>
+                            <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--ink-muted)]">{label}</div>
+                            <div className="mt-0.5 flex flex-wrap gap-1">
+                              {skills.map((s) => (
+                                <SkillChip
+                                  key={`${label}-${s.name}`}
+                                  name={s.label ?? (s.proficiency ? `${s.name} ${s.proficiency}` : s.name)}
+                                  kind={s.matched ? "matched" : kind}
+                                  title={s.matched ? "Matched" : label}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        ) : null,
+                      )}
                     </div>
                   </td>
                   <td className={td}>
