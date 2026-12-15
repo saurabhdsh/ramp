@@ -64,12 +64,15 @@ At the top of the page you can:
 ### What each column means
 
 1. **RGS** — ID, priority, and account  
-2. **Role & skills** — title plus **Primary Skills**, **Proficiency Skills**, and **Secondary Skills** (with E-band when known)  
-3. **Location / experience** — place(s), years, grade  
-4. **Need by** — required start date  
-5. **Staffable fits** — how many Exact + Strong + Partial people fit  
-6. **Best** — best score among stored matches  
-7. **Requirement Status** — status from the sheet  
+2. **Role** — functional role / title only  
+3. **Primary Skills** — skill name only from Column C (e.g. `Core Java E2` → **Core Java**)  
+4. **Secondary Skills** — skill names from Secondary Competency  
+5. **Extracted Proficiency** — band parsed from the cell (e.g. `Core Java E2` → **E2**)  
+6. **Location / experience** — place(s), years, grade  
+7. **Need by** — required start date  
+8. **Staffable fits** — how many Exact + Strong + Partial people fit  
+9. **Best** — best score among stored matches  
+10. **Requirement Status** — status from the sheet  
 
 Click any row to open the detail page.
 

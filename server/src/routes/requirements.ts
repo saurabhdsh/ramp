@@ -18,29 +18,16 @@ import type { MatchOutcome } from "../services/matching/engine.js";
 import { persistRequirementIntelligence, persistIntelligenceForQuarter, generateIntelligenceAudit, dictionaryCoverage } from "../services/intelligence/index.js";
 import { OPEN_RGS_HEADERS } from "../services/ask/columns.js";
 import { activeQuarterId } from "../services/quarters/context.js";
-import { parseCompetencyToken, splitCompetencyCell } from "../services/competency/index.js";
-import type { CompetencyCategory } from "../services/competency/types.js";
+import {
+  isProtectedCompetencyName,
+  parseCompetencyToken,
+  splitCompetencyCell,
+} from "../services/competency/index.js";
+import type { CompetencyCategory, ParsedCompetency } from "../services/competency/types.js";
 
 type StoredSkill = { importance: string; minProficiency: number | null; skill: { name: string } };
 type SkillIndex = Awaited<ReturnType<typeof getSkillIndex>>;
-
-function shownSkills(
-  skills: { minProficiency: number | null; skill: { name: string } }[],
-  phrases: string[],
-  index: SkillIndex | null,
-  limit: number,
-) {
-  const tagged = skills.map((skill) => ({
-    name: skill.skill.name,
-    proficiency: skill.minProficiency != null ? `E${skill.minProficiency}` : null,
-    label:
-      skill.minProficiency != null ? `${skill.skill.name} E${skill.minProficiency}` : skill.skill.name,
-    matched: Boolean(index && phrases.some((phrase) => asksPhrase(skill.skill.name, skill.minProficiency, phrase, index))),
-  }));
-  const matched = tagged.filter((skill) => skill.matched);
-  const rest = tagged.filter((skill) => !skill.matched);
-  return [...matched, ...rest].slice(0, Math.max(limit, matched.length));
-}
+type SkillChipOut = { name: string; proficiency: string | null; label: string; matched: boolean };
 
 function sheetRawCell(raw: unknown, key: string): string | null {
   if (!raw || typeof raw !== "object") return null;
@@ -59,7 +46,101 @@ function findStored(skills: StoredSkill[], name: string): StoredSkill | undefine
   );
 }
 
-/** Chips from a sheet cell via competency parser (same split/proficiency rules as import). */
+/** Proficiency code from a parsed cell token — never invent from years. */
+function proficiencyFromParsed(c: ParsedCompetency): string | null {
+  if (c.proficiencyCode) return c.proficiencyCode;
+  if (c.proficiencyFramework && c.proficiencyLevel != null) {
+    return `${c.proficiencyFramework}${c.proficiencyLevel}`;
+  }
+  return null;
+}
+
+/**
+ * Find the cell piece that mentions this skill and extract proficiency from that piece.
+ * Used when we have a stored skill name and need the E/L (or soft label) from the sheet cell.
+ */
+function proficiencyFromCellValue(cell: string | null | undefined, skillName: string): {
+  code: string | null;
+  level: number | null;
+} {
+  if (!cell || !skillName) return { code: null, level: null };
+  const want = skillName.toLowerCase();
+  for (const piece of splitCompetencyCell(cell)) {
+    const parsed = parseCompetencyToken(piece, "OTHER", null);
+    const names = [parsed.normalizedName, parsed.originalName, piece].map((x) => x.toLowerCase());
+    if (names.some((n) => n === want || n.includes(want) || want.includes(n))) {
+      return { code: proficiencyFromParsed(parsed), level: parsed.proficiencyLevel };
+    }
+  }
+  // Last resort: window around the skill name inside the raw cell (handles odd separators)
+  const idx = cell.toLowerCase().indexOf(want);
+  if (idx >= 0) {
+    const window = cell.slice(Math.max(0, idx), Math.min(cell.length, idx + skillName.length + 16));
+    const parsed = parseCompetencyToken(window, "OTHER", null);
+    return { code: proficiencyFromParsed(parsed), level: parsed.proficiencyLevel };
+  }
+  return { code: null, level: null };
+}
+
+function toChip(
+  name: string,
+  proficiency: string | null,
+  level: number | null,
+  phrases: string[],
+  index: SkillIndex | null,
+): SkillChipOut {
+  return {
+    name,
+    proficiency,
+    label: proficiency ? `${name} ${proficiency}` : name,
+    matched: Boolean(index && phrases.some((phrase) => asksPhrase(name, level, phrase, index))),
+  };
+}
+
+/**
+ * Expand one competency piece into chips. Split unprotected "/" name forms
+ * (e.g. "Selenium E2 / Automation Testing") the same way SkillIndex does.
+ */
+function chipsFromParsedPiece(
+  piece: string,
+  category: CompetencyCategory,
+  sourceColumn: string,
+  skills: StoredSkill[],
+  phrases: string[],
+  index: SkillIndex | null,
+): SkillChipOut[] {
+  const parsed = parseCompetencyToken(piece, category, sourceColumn);
+  if (!parsed.normalizedName) return [];
+
+  const cellProf = proficiencyFromParsed(parsed);
+  const parts =
+    !isProtectedCompetencyName(parsed.normalizedName) && parsed.normalizedName.includes("/")
+      ? parsed.normalizedName.split("/").map((s) => s.trim()).filter(Boolean)
+      : [parsed.normalizedName];
+
+  return parts.map((part, i) => {
+    // Re-parse each side when we split on "/" so proficiency stays on the piece that carries it
+    const side =
+      parts.length > 1
+        ? parseCompetencyToken(
+            i === 0 && cellProf ? `${part} ${cellProf}` : part,
+            category,
+            sourceColumn,
+          )
+        : parsed;
+    const stored = findStored(skills, side.normalizedName) ?? findStored(skills, part);
+    const name = stored?.skill.name ?? side.normalizedName ?? part;
+    // Prefer proficiency extracted from this cell piece; stored minProficiency is last resort only
+    const proficiency =
+      proficiencyFromParsed(side) ??
+      cellProf ??
+      (stored?.minProficiency != null ? `E${stored.minProficiency}` : null);
+    const level = side.proficiencyLevel ?? parsed.proficiencyLevel ?? stored?.minProficiency ?? null;
+    return toChip(name, proficiency, level, phrases, index);
+  });
+}
+
+/** Chips from a sheet cell — proficiency always parsed out of the cell value. */
 function chipsFromCompetencyCell(
   cell: string | null,
   category: CompetencyCategory,
@@ -68,21 +149,37 @@ function chipsFromCompetencyCell(
   phrases: string[],
   index: SkillIndex | null,
   limit: number,
-) {
-  const parsed = splitCompetencyCell(cell)
-    .map((piece) => parseCompetencyToken(piece, category, sourceColumn))
-    .filter((c) => c.normalizedName);
-  const tagged = parsed.map((c) => {
-    const stored = findStored(skills, c.normalizedName) ?? findStored(skills, c.originalName);
-    const level = stored?.minProficiency ?? c.proficiencyLevel;
-    const proficiency = c.proficiencyCode ?? (level != null ? `E${level}` : null);
-    const name = stored?.skill.name ?? c.normalizedName;
-    return {
-      name,
-      proficiency,
-      label: proficiency ? `${name} ${proficiency}` : name,
-      matched: Boolean(index && phrases.some((phrase) => asksPhrase(name, level, phrase, index))),
-    };
+): SkillChipOut[] {
+  const tagged = splitCompetencyCell(cell).flatMap((piece) =>
+    chipsFromParsedPiece(piece, category, sourceColumn, skills, phrases, index),
+  );
+  // Dedupe by name keeping first (usually highest signal / left-most)
+  const seen = new Set<string>();
+  const unique = tagged.filter((c) => {
+    const k = c.name.toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  const matched = unique.filter((s) => s.matched);
+  const rest = unique.filter((s) => !s.matched);
+  return [...matched, ...rest].slice(0, Math.max(limit, matched.length));
+}
+
+/** Fallback chips from stored skills, still pulling proficiency from the sheet cell when possible. */
+function shownSkillsFromCell(
+  skills: StoredSkill[],
+  cell: string | null,
+  phrases: string[],
+  index: SkillIndex | null,
+  limit: number,
+): SkillChipOut[] {
+  const tagged = skills.map((skill) => {
+    const fromCell = proficiencyFromCellValue(cell, skill.skill.name);
+    const proficiency =
+      fromCell.code ?? (skill.minProficiency != null ? `E${skill.minProficiency}` : null);
+    const level = fromCell.level ?? skill.minProficiency;
+    return toChip(skill.skill.name, proficiency, level, phrases, index);
   });
   const matched = tagged.filter((s) => s.matched);
   const rest = tagged.filter((s) => !s.matched);
@@ -90,8 +187,8 @@ function chipsFromCompetencyCell(
 }
 
 /**
- * Primary / Proficiency (microskill) / Secondary from Open RGS columns,
- * using the competency parser (Column C + Microskill + Secondary).
+ * Primary / Proficiency (microskill) / Secondary from Open RGS columns.
+ * Proficiency bands are extracted from each cell value (E0–E5, L1–L5, Expert/Proficient, …).
  */
 function splitRequirementSkillGroups(
   skills: StoredSkill[],
@@ -109,31 +206,54 @@ function splitRequirementSkillGroups(
   let microskills = chipsFromCompetencyCell(microskillsText, "OTHER", "Microskill", skills, phrases, index, 6);
   let secondary = chipsFromCompetencyCell(secondaryText, "SECONDARY", "Secondary", skills, phrases, index, 4);
 
-  // Fallback when raw cells missing (manual/AI skills only): legacy mandatory/desired split
+  // Fallback when raw cells missing or unparsed: use stored skills but still mine proficiency from cells
   if (!primary.length && !microskills.length && !secondary.length) {
-    primary = shownSkills(mandatory.slice(0, 1), phrases, index, 1);
-    microskills = shownSkills(mandatory.slice(1), phrases, index, 5);
-    secondary = shownSkills(desired, phrases, index, 3);
+    primary = shownSkillsFromCell(mandatory.slice(0, 1), primaryText, phrases, index, 1);
+    microskills = shownSkillsFromCell(mandatory.slice(1), microskillsText ?? primaryText, phrases, index, 5);
+    secondary = shownSkillsFromCell(desired, secondaryText, phrases, index, 3);
   } else {
-    if (!primary.length && mandatory.length) primary = shownSkills(mandatory.slice(0, 1), phrases, index, 1);
+    if (!primary.length && mandatory.length) {
+      primary = shownSkillsFromCell(mandatory.slice(0, 1), primaryText, phrases, index, 1);
+    }
     if (!microskills.length && mandatory.length > 1) {
       const primaryNames = new Set(primary.map((p) => p.name.toLowerCase()));
-      microskills = shownSkills(
+      microskills = shownSkillsFromCell(
         mandatory.filter((s) => !primaryNames.has(s.skill.name.toLowerCase())),
+        microskillsText ?? primaryText,
         phrases,
         index,
         5,
       );
     }
-    if (!secondary.length && desired.length) secondary = shownSkills(desired, phrases, index, 3);
+    if (!secondary.length && desired.length) {
+      secondary = shownSkillsFromCell(desired, secondaryText, phrases, index, 3);
+    }
+  }
+
+  // Column C "Core Java E2" → primary name "Core Java", extracted proficiency "E2"
+  const extractedProficiency: SkillChipOut[] = [];
+  const seenProf = new Set<string>();
+  for (const s of [...primary, ...microskills, ...secondary]) {
+    if (!s.proficiency) continue;
+    const key = `${s.name.toLowerCase()}|${s.proficiency}`;
+    if (seenProf.has(key)) continue;
+    seenProf.add(key);
+    extractedProficiency.push({
+      name: s.name,
+      proficiency: s.proficiency,
+      // Band alone is the proficiency; skill name stays on Primary/Secondary columns
+      label: s.proficiency,
+      matched: s.matched,
+    });
   }
 
   return {
     primary,
     microskills,
     secondary,
-    mandatory: shownSkills(mandatory, phrases, index, 5),
-    desired: shownSkills(desired, phrases, index, 3),
+    extractedProficiency,
+    mandatory: shownSkillsFromCell(mandatory, primaryText ?? microskillsText, phrases, index, 5),
+    desired: shownSkillsFromCell(desired, secondaryText, phrases, index, 3),
     primaryRaw: primaryText,
     microskillsRaw: microskillsText,
     secondaryRaw: secondaryText,

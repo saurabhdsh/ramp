@@ -44,6 +44,7 @@ type RgsRow = {
   primary?: SkillChipRow[];
   microskills?: SkillChipRow[];
   secondary?: SkillChipRow[];
+  extractedProficiency?: SkillChipRow[];
   mandatory: SkillChipRow[];
   desired: SkillChipRow[];
   exact: number; strong: number; partial: number; bestScore: number | null; pipeline: number;
@@ -158,7 +159,10 @@ export function RequirementsPage() {
             <thead className="border-b border-[var(--line)] bg-[var(--bg-raised)]">
               <tr>
                 <th className={th}>RGS</th>
-                <th className={th}>Role & skills</th>
+                <th className={th}>Role</th>
+                <th className={th}>Primary Skills</th>
+                <th className={th}>Secondary Skills</th>
+                <th className={th}>Extracted Proficiency</th>
                 <th className={th}>Location / exp</th>
                 <th className={th}>Need by</th>
                 <th className={th}>Staffable fits</th>
@@ -169,6 +173,31 @@ export function RequirementsPage() {
             <tbody className="divide-y divide-[var(--line-soft)]">
               {list.data!.items.map((r) => {
                 const fits = r.exact + r.strong + r.partial;
+                // Column C "Core Java E2" → Primary = Core Java, Extracted Proficiency = E2
+                const primarySkills = r.primary?.length ? r.primary : r.mandatory.slice(0, 1);
+                const secondarySkills = r.secondary?.length ? r.secondary : r.desired;
+                const proficiencyChips =
+                  r.extractedProficiency?.length
+                    ? r.extractedProficiency
+                    : [...primarySkills, ...(r.microskills ?? []), ...secondarySkills].filter((s) => s.proficiency);
+                const nameCell = (skills: SkillChipRow[], kind: "mandatory" | "desired", empty: string) => (
+                  <td className={td}>
+                    {skills.length ? (
+                      <div className="flex max-w-[220px] flex-wrap gap-1">
+                        {skills.map((s) => (
+                          <SkillChip
+                            key={`${kind}-${s.name}`}
+                            name={s.name}
+                            kind={s.matched ? "matched" : kind}
+                            title={s.proficiency ? `${s.name} · required ${s.proficiency}` : s.matched ? "Matched" : undefined}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-[12px] text-[var(--ink-faint)]">{empty}</span>
+                    )}
+                  </td>
+                );
                 return (
                 <tr key={r.id} className="table-row cursor-pointer" onClick={() => nav(`/requirements/${r.id}`)}>
                   <td className={td}>
@@ -181,32 +210,30 @@ export function RequirementsPage() {
                     <div className="mt-1 text-[11px] text-[var(--ink-muted)]">{r.account}</div>
                   </td>
                   <td className={td}>
-                    <div className="font-medium">{r.title}</div>
-                    <div className="mt-1.5 max-w-[460px] space-y-1.5">
-                      {(
-                        [
-                          ["Primary Skills", r.primary?.length ? r.primary : r.mandatory.slice(0, 1), "mandatory" as const],
-                          ["Proficiency Skills", r.microskills?.length ? r.microskills : r.mandatory.slice(1), "mandatory" as const],
-                          ["Secondary Skills", r.secondary?.length ? r.secondary : r.desired, "desired" as const],
-                        ] as const
-                      ).map(([label, skills, kind]) =>
-                        skills.length ? (
-                          <div key={label}>
-                            <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--ink-muted)]">{label}</div>
-                            <div className="mt-0.5 flex flex-wrap gap-1">
-                              {skills.map((s) => (
-                                <SkillChip
-                                  key={`${label}-${s.name}`}
-                                  name={s.label ?? (s.proficiency ? `${s.name} ${s.proficiency}` : s.name)}
-                                  kind={s.matched ? "matched" : kind}
-                                  title={s.matched ? "Matched" : label}
-                                />
-                              ))}
-                            </div>
-                          </div>
-                        ) : null,
-                      )}
-                    </div>
+                    <div className="max-w-[200px] font-medium">{r.title}</div>
+                  </td>
+                  {nameCell(primarySkills, "mandatory", "—")}
+                  {nameCell(secondarySkills, "desired", "—")}
+                  <td className={td}>
+                    {proficiencyChips.length ? (
+                      <div className="flex max-w-[200px] flex-wrap gap-1">
+                        {proficiencyChips.map((s) => (
+                          <SkillChip
+                            key={`prof-${s.name}-${s.proficiency}`}
+                            // One skill → show band only (E2); several → "Core Java E2" so bands stay tied to skills
+                            name={
+                              proficiencyChips.length === 1
+                                ? (s.proficiency ?? s.label ?? "—")
+                                : `${s.name} ${s.proficiency ?? ""}`.trim()
+                            }
+                            kind={s.matched ? "matched" : "mandatory"}
+                            title={`${s.name} · ${s.proficiency ?? "proficiency"} (from sheet cell)`}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-[12px] text-[var(--ink-faint)]">—</span>
+                    )}
                   </td>
                   <td className={td}>
                     <div>
@@ -302,7 +329,7 @@ type RgsDetail = {
   staffingContext?: string | null;
   matchReady?: boolean;
   needsReview?: boolean;
-  skills: { skillId: string; importance: "MANDATORY" | "DESIRED"; source: string; skill: { name: string } }[];
+  skills: { skillId: string; importance: "MANDATORY" | "DESIRED"; source: string; minProficiency?: number | null; skill: { name: string } }[];
   pipeline: { id: string; stage: Stage; notes: string | null; updatedAt: string; profile: { id: string; employeeId: string; name: string; grade: string | null }; owner: { name: string } | null }[];
   importBatch: { fileName: string; createdAt: string } | null;
 };
@@ -558,6 +585,24 @@ export function RequirementDetailPage() {
   const desiredText = sheetCell(r.raw, SKILL_SHEET.desired) ?? r.desiredSkillsRaw;
   const primaryChips = primaryText ? mandatory.filter((s) => primaryText.toLowerCase().includes(s.skill.name.toLowerCase())) : [];
   const mandatoryChips = mandatory.filter((s) => !primaryChips.some((p) => p.skillId === s.skillId));
+  /** Pull E/L (or soft Expert/Proficient) proficiency from the sheet cell value for this skill. */
+  const proficiencyLabel = (cell: string | null | undefined, skillName: string, minProficiency?: number | null) => {
+    if (cell) {
+      const softMap: Record<string, string> = {
+        beginner: "E1", basic: "E1", intermediate: "E3", proficient: "E3", advanced: "E4", expert: "E5",
+      };
+      for (const piece of cell.split(/[,;|\n•·]+/).map((p) => p.trim()).filter(Boolean)) {
+        const nameOnly = piece.replace(/\s*[\[({][^\]})]+[\])}]$/, "").replace(/\s+[eElL]\s*[0-5]\s*$/i, "").replace(/\s*(?:-|–|:)\s*[A-Za-z][A-Za-z ]{2,20}\s*$/, "").trim();
+        if (!piece.toLowerCase().includes(skillName.toLowerCase()) && nameOnly.toLowerCase() !== skillName.toLowerCase()) continue;
+        const code = /\b([eElL]\s*[0-5])\b/i.exec(piece)?.[1]?.replace(/\s+/g, "").toUpperCase();
+        if (code) return `${skillName} ${code}`;
+        const soft = /\s*(?:-|–|:)\s*(Expert|Proficient|Advanced|Intermediate|Beginner|Basic)\s*$/i.exec(piece);
+        if (soft && softMap[soft[1].toLowerCase()]) return `${skillName} ${softMap[soft[1].toLowerCase()]}`;
+      }
+    }
+    if (minProficiency != null) return `${skillName} E${minProficiency}`;
+    return skillName;
+  };
   const counts = matches.data?.counts;
   const effWeights = weights ?? matches.data?.config.weights ?? {};
 
@@ -728,7 +773,12 @@ export function RequirementDetailPage() {
           >
             <div className="flex flex-wrap gap-1">
               {primaryChips.map((s) => (
-                <SkillChip key={s.skillId} name={s.skill.name} kind="mandatory" title={`from ${s.source.toLowerCase()}`} />
+                <SkillChip
+                  key={s.skillId}
+                  name={proficiencyLabel(primaryText, s.skill.name, s.minProficiency)}
+                  kind="mandatory"
+                  title={`from ${s.source.toLowerCase()}`}
+                />
               ))}
             </div>
           </SkillSourceCard>
@@ -775,7 +825,12 @@ export function RequirementDetailPage() {
             ) : (
               <div className="flex flex-wrap gap-1">
                 {mandatoryChips.map((s) => (
-                  <SkillChip key={s.skillId} name={s.skill.name} kind="mandatory" title={`from ${s.source.toLowerCase()}`} />
+                  <SkillChip
+                    key={s.skillId}
+                    name={proficiencyLabel(mandatoryText, s.skill.name, s.minProficiency)}
+                    kind="mandatory"
+                    title={`from ${s.source.toLowerCase()}`}
+                  />
                 ))}
                 {!mandatoryChips.length && <span className="text-[12px] text-[var(--ink-faint)]">None recorded</span>}
               </div>
@@ -784,7 +839,11 @@ export function RequirementDetailPage() {
           <SkillSourceCard title="Desired skills" column={SKILL_SHEET.desired} sheet={desiredText} empty="No secondary competency on the sheet">
             <div className="flex flex-wrap gap-1">
               {desired.map((s) => (
-                <SkillChip key={s.skillId} name={s.skill.name} kind="desired" />
+                <SkillChip
+                  key={s.skillId}
+                  name={proficiencyLabel(desiredText, s.skill.name, s.minProficiency)}
+                  kind="desired"
+                />
               ))}
               {!desired.length && <span className="text-[12px] text-[var(--ink-faint)]">None recorded</span>}
             </div>
