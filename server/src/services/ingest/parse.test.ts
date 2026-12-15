@@ -116,6 +116,24 @@ describe("column auto-mapping", () => {
     expect(name("secondarySkills")).toBe("Secondary Competency");
     expect(name("certifications")).toBe("Assessed & Trained");
   });
+  it("reads talent-pool sheets even when Excel reports huge columnCount", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("War Room");
+    ws.addRow(["Employee Number", "Employee Name", "Primary Competency", "Secondary Competency", "Allocation Status", "EXP - Bucket"]);
+    for (let i = 0; i < 300; i++) {
+      ws.addRow([`1845${i}`, `Person ${i}`, "Java [E2 3 Yrs]", "Spring", "Unallocated", "4-6 Yrs"]);
+    }
+    // Stray far-right cell — production War Room books often report ~16k columns from this.
+    ws.getCell(1, 16000).value = " ";
+    const buf = Buffer.from(await wb.xlsx.writeBuffer());
+    const started = Date.now();
+    const people = await readGrid(buf, "15th December War Room.xlsx", POOL_FIELDS);
+    expect(Date.now() - started).toBeLessThan(20_000);
+    expect(people.sheetName).toBe("War Room");
+    expect(people.rows).toHaveLength(300);
+    expect(people.headers.slice(0, 3)).toEqual(["Employee Number", "Employee Name", "Primary Competency"]);
+    expect(people.headers.length).toBeLessThan(100);
+  });
   it("finds the data sheet whatever the file or sheet is called", async () => {
     const wb = new ExcelJS.Workbook();
     const cover = wb.addWorksheet("Cover");

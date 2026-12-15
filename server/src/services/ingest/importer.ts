@@ -155,7 +155,9 @@ export async function previewImport(kind: ImportKind, buffer: Buffer, fileName: 
   const index = await getSkillIndex();
   const skillCols = kind === "RGS" ? ["primarySkill", "mandatorySkills", "desiredSkills"] : ["primarySkill", "secondarySkills", "skills"];
   const unknownSkills = new Map<string, number>();
-  for (const row of keyed.rows) {
+  // Preview only — sample so a 14k talent pool does not re-parse every competency cell twice.
+  const skillSample = keyed.rows.length > 2500 ? keyed.rows.slice(0, 2500) : keyed.rows;
+  for (const row of skillSample) {
     for (const f of skillCols) {
       const col = mapping[f];
       if (col === null || col === undefined) continue;

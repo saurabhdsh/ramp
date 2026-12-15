@@ -14,23 +14,9 @@ export type SheetGrid = {
 };
 
 const MAX_COLUMNS = 512;
+const HEADER_SCAN_ROWS = 40;
 
-function readSheetRows(ws: ExcelJS.Worksheet): { rowNumber: number; values: CellValue[] }[] {
-  const width = Math.min(Math.max(ws.columnCount || 1, 1), MAX_COLUMNS);
-  const out: { rowNumber: number; values: CellValue[] }[] = [];
-  // eachRow skips fully empty rows, so a formatted-but-empty million-row sheet is not loaded.
-  ws.eachRow((row, rowNumber) => {
-    const values: CellValue[] = [];
-    let any = false;
-    for (let c = 1; c <= width; c++) {
-      const v = cellToValue(row.getCell(c).value);
-      if (v !== null && v !== undefined && String(v).trim() !== "") any = true;
-      values.push(v);
-    }
-    if (any) out.push({ rowNumber, values });
-  });
-  return out;
-}
+type Packed = { rowNumber: number; values: CellValue[] };
 
 function cellToValue(v: ExcelJS.CellValue): CellValue {
   if (v === null || v === undefined) return null;
@@ -44,6 +30,50 @@ function cellToValue(v: ExcelJS.CellValue): CellValue {
     return String(v);
   }
   return v as CellValue;
+}
+
+const STOP_ROWS = Symbol("ramp.excel.stopRows");
+
+/**
+ * Read populated cells only. Never walk worksheet.columnCount — War Room / talent extracts
+ * often report ~16k columns from stray formatting, which made preview hang on "Reading workbook…".
+ */
+function readSheetRows(ws: ExcelJS.Worksheet, opts?: { maxRows?: number }): Packed[] {
+  const out: Packed[] = [];
+  let maxWidth = 1;
+  const maxRows = opts?.maxRows;
+  try {
+    ws.eachRow((row, rowNumber) => {
+      if (maxRows !== undefined && out.length >= maxRows) throw STOP_ROWS;
+      const sparse = new Map<number, CellValue>();
+      let any = false;
+      row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+        if (colNumber > MAX_COLUMNS) return;
+        const v = cellToValue(cell.value);
+        if (v === null || v === undefined || String(v).trim() === "") return;
+        any = true;
+        sparse.set(colNumber, v);
+        if (colNumber > maxWidth) maxWidth = colNumber;
+      });
+      if (!any) return;
+      const values: CellValue[] = new Array(maxWidth).fill(null);
+      for (const [col, v] of sparse) values[col - 1] = v;
+      out.push({ rowNumber, values });
+    });
+  } catch (err) {
+    if (err !== STOP_ROWS) throw err;
+  }
+  const width = Math.min(Math.max(maxWidth, 1), MAX_COLUMNS);
+  for (const r of out) {
+    if (r.values.length < width) {
+      const padded = new Array(width).fill(null);
+      for (let i = 0; i < r.values.length; i++) padded[i] = r.values[i];
+      r.values = padded;
+    } else if (r.values.length > width) {
+      r.values.length = width;
+    }
+  }
+  return out;
 }
 
 function parseCsv(text: string): CellValue[][] {
@@ -78,8 +108,6 @@ function parseCsv(text: string): CellValue[][] {
   return rows.map((r) => r.map((c: string): CellValue => (c.trim() === "" ? null : c)));
 }
 
-const HEADER_SCAN_ROWS = 40;
-
 function pickHeader(matrix: CellValue[][], defs: FieldDef[]) {
   let best = 0;
   let bestScore = -1;
@@ -109,63 +137,27 @@ export function sheetNameBoost(name: string, defs: FieldDef[]): number {
   return 0;
 }
 
-/**
- * Read an .xlsx/.csv upload into a grid. The file name is irrelevant. Every sheet is scored
- * against the expected columns, including hidden ones, and the sheet that actually holds
- * those columns wins. For RGS, an "Open RGS" tab beats a larger "Basefile" dump with the same headers.
- */
-export async function readGrid(buffer: Buffer, fileName: string, defs: FieldDef[], preferredSheet?: string): Promise<SheetGrid> {
-  const lower = fileName.toLowerCase();
-  type Packed = { rowNumber: number; values: CellValue[] };
-  let candidates: { name: string; packed: Packed[] }[] = [];
+function scorePacked(name: string, packed: Packed[], defs: FieldDef[], dataRowsHint?: number) {
+  const header = pickHeader(
+    packed.slice(0, HEADER_SCAN_ROWS).map((p) => p.values),
+    defs,
+  );
+  const dataRows = dataRowsHint ?? Math.max(0, packed.length - (header.index + 1));
+  const nameBoost = sheetNameBoost(name, defs);
+  return { header, dataRows, nameBoost };
+}
 
-  if (lower.endsWith(".csv")) {
-    const matrix = parseCsv(buffer.toString("utf8").replace(/^﻿/, ""));
-    candidates = [{ name: "CSV", packed: matrix.map((values, i) => ({ rowNumber: i + 1, values })) }];
-  } else if (lower.endsWith(".xlsx") || lower.endsWith(".xlsm")) {
-    const wb = new ExcelJS.Workbook();
-    try {
-      await wb.xlsx.load(buffer as unknown as ArrayBuffer);
-    } catch {
-      throw badRequest("Could not read the workbook. Save it as .xlsx and try again.");
-    }
-    wb.eachSheet((ws) => {
-      candidates.push({ name: ws.name, packed: readSheetRows(ws) });
-    });
-  } else if (lower.endsWith(".xls")) {
-    throw badRequest("Legacy .xls is not supported. Open it in Excel and save as .xlsx.");
-  } else {
-    throw badRequest("Upload an .xlsx or .csv file.");
-  }
-
-  if (!candidates.length) throw badRequest("The workbook has no sheets.");
-  const sheetNames = candidates.map((c) => c.name);
-  const scoreOf = (name: string, packed: Packed[]) => {
-    const header = pickHeader(packed.slice(0, HEADER_SCAN_ROWS).map((p) => p.values), defs);
-    const dataRows = Math.max(0, packed.length - (header.index + 1));
-    const nameBoost = sheetNameBoost(name, defs);
-    return { header, dataRows, nameBoost };
-  };
-  const better = (a: ReturnType<typeof scoreOf>, b: ReturnType<typeof scoreOf>) =>
+function betterScore(a: ReturnType<typeof scorePacked>, b: ReturnType<typeof scorePacked>) {
+  return (
     a.header.score > b.header.score ||
     (a.header.score === b.header.score && a.nameBoost > b.nameBoost) ||
-    (a.header.score === b.header.score && a.nameBoost === b.nameBoost && a.dataRows > b.dataRows);
+    (a.header.score === b.header.score && a.nameBoost === b.nameBoost && a.dataRows > b.dataRows)
+  );
+}
 
-  const want = preferredSheet?.trim().toLowerCase();
-  let chosen = want ? candidates.find((c) => c.name.trim().toLowerCase() === want) : undefined;
-  let picked = chosen ? scoreOf(chosen.name, chosen.packed) : { header: { index: 0, score: -1 }, dataRows: -1, nameBoost: -999 };
-  if (!chosen) {
-    for (const c of candidates) {
-      const s = scoreOf(c.name, c.packed);
-      if (better(s, picked)) {
-        chosen = c;
-        picked = s;
-      }
-    }
-  }
-  if (!chosen) throw badRequest("No sheet found.");
+function gridFromPacked(chosen: { name: string; packed: Packed[] }, headerIndex: number, sheetNames: string[]): SheetGrid {
   const head = chosen.packed.slice(0, HEADER_SCAN_ROWS);
-  const headerPacked = head[picked.header.index] ?? chosen.packed[0];
+  const headerPacked = head[headerIndex] ?? chosen.packed[0];
   const headers = (headerPacked?.values ?? []).map((c, i) => String(c ?? "").trim() || `Column ${i + 1}`);
   const data = chosen.packed
     .slice((headerPacked ? chosen.packed.indexOf(headerPacked) : 0) + 1)
@@ -178,4 +170,66 @@ export async function readGrid(buffer: Buffer, fileName: string, defs: FieldDef[
     rowNumbers: data.map((p) => p.rowNumber),
     sheetNames,
   };
+}
+
+/**
+ * Read an .xlsx/.csv upload into a grid. The file name is irrelevant. Every sheet is scored
+ * against the expected columns, including hidden ones, and the sheet that actually holds
+ * those columns wins. For RGS, an "Open RGS" tab beats a larger "Basefile" dump with the same headers.
+ *
+ * Large talent-pool books: only the winning sheet is fully materialised. Other tabs are scored
+ * from the first ~40 populated rows so preview does not hang on "Reading workbook…".
+ */
+export async function readGrid(buffer: Buffer, fileName: string, defs: FieldDef[], preferredSheet?: string): Promise<SheetGrid> {
+  const lower = fileName.toLowerCase();
+
+  if (lower.endsWith(".csv")) {
+    const matrix = parseCsv(buffer.toString("utf8").replace(/^\uFEFF/, ""));
+    const packed = matrix.map((values, i) => ({ rowNumber: i + 1, values }));
+    const scored = scorePacked("CSV", packed, defs);
+    return gridFromPacked({ name: "CSV", packed }, scored.header.index, ["CSV"]);
+  }
+
+  if (lower.endsWith(".xls")) {
+    throw badRequest("Legacy .xls is not supported. Open it in Excel and save as .xlsx.");
+  }
+  if (!lower.endsWith(".xlsx") && !lower.endsWith(".xlsm")) {
+    throw badRequest("Upload an .xlsx or .csv file.");
+  }
+
+  const wb = new ExcelJS.Workbook();
+  try {
+    await wb.xlsx.load(buffer as unknown as ArrayBuffer);
+  } catch {
+    throw badRequest("Could not read the workbook. Save it as .xlsx and try again.");
+  }
+
+  const sheets = wb.worksheets;
+  if (!sheets.length) throw badRequest("The workbook has no sheets.");
+  const sheetNames = sheets.map((ws) => ws.name);
+
+  const want = preferredSheet?.trim().toLowerCase();
+  if (want) {
+    const ws = sheets.find((s) => s.name.trim().toLowerCase() === want);
+    if (!ws) throw badRequest("No sheet found.");
+    const packed = readSheetRows(ws);
+    const scored = scorePacked(ws.name, packed, defs);
+    return gridFromPacked({ name: ws.name, packed }, scored.header.index, sheetNames);
+  }
+
+  // Score tabs from a shallow scan; fully read only the winner (talent pool files are wide + tall).
+  type Candidate = { ws: ExcelJS.Worksheet; probe: Packed[]; scored: ReturnType<typeof scorePacked> };
+  let best: Candidate | undefined;
+  for (const ws of sheets) {
+    const probe = readSheetRows(ws, { maxRows: HEADER_SCAN_ROWS + 5 });
+    const dataHint = Math.max(0, (ws.actualRowCount || ws.rowCount || probe.length) - 1);
+    const scored = scorePacked(ws.name, probe, defs, dataHint);
+    if (!best || betterScore(scored, best.scored)) best = { ws, probe, scored };
+  }
+  if (!best) throw badRequest("No sheet found.");
+
+  // Winner is always fully materialised (probe was only a header/score sample).
+  const packed = readSheetRows(best.ws);
+  const scored = scorePacked(best.ws.name, packed, defs);
+  return gridFromPacked({ name: best.ws.name, packed }, scored.header.index, sheetNames);
 }

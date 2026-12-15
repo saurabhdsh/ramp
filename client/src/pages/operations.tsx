@@ -542,7 +542,11 @@ function ImportWizard({ kind, quarterId, quarterLabel, onDone }: { kind: "RGS" |
         </div>
         <input ref={fileRef} type="file" accept=".xlsx,.xlsm,.csv" hidden onChange={(e) => pick(e.target.files?.[0])} />
       </div>
-      {doPreview.isPending && <div className="mt-3 text-[12px] text-[var(--ink-muted)]">Reading workbook…</div>}
+      {doPreview.isPending && (
+        <div className="mt-3 text-[12px] text-[var(--ink-muted)]">
+          Reading workbook… Large talent-pool files can take up to a minute — leave this tab open.
+        </div>
+      )}
       {doPreview.error && <div className="mt-3"><ErrorState error={doPreview.error} /></div>}
 
       {preview && !result && (
