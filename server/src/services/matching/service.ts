@@ -199,7 +199,9 @@ export async function rematch(
   });
   let written = 0;
   const total = reqs.length;
-  const progressEvery = total > 200 ? 10 : total > 50 ? 5 : 1;
+  // When a progress callback is present (import stream), tick every requirement so
+  // proxies do not idle-timeout the NDJSON connection mid-match.
+  const progressEvery = onProgress ? 1 : total > 200 ? 10 : total > 50 ? 5 : 1;
   for (let i = 0; i < reqs.length; i++) {
     const r = reqs[i];
     const country = countryForStaffing(r.workMode, r.location, r.country);

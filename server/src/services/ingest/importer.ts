@@ -650,6 +650,8 @@ export async function commitImport(opts: {
       message: "No talent pool in this quarter yet — matching skipped",
     });
   } else {
+    let matchDone = 0;
+    let matchTotal = 0;
     await report({
       phase: "matching",
       done: 0,
@@ -659,21 +661,43 @@ export async function commitImport(opts: {
       failed,
       message: `Matching against talent pool (${poolCount.toLocaleString()} people)…`,
     });
-    // refresh materialised matches: pool change affects every RGS
-    rm = await rematch(undefined, quarterId, async ({ done: d, total: t }) => {
-      await report({
+    // Keep the NDJSON stream alive — Azure / reverse proxies often drop idle connections
+    // during long rematches and the browser surfaces that as a generic network error.
+    const heartbeat = setInterval(() => {
+      void report({
         phase: "matching",
-        done: d,
-        total: t,
+        done: matchDone,
+        total: matchTotal,
         inserted,
         updated,
         failed,
-        message: `Matching ${d} of ${t} requirements against ${poolCount.toLocaleString()} people…`,
+        message:
+          matchTotal > 0
+            ? `Matching ${matchDone} of ${matchTotal} requirements against ${poolCount.toLocaleString()} people…`
+            : `Matching against talent pool (${poolCount.toLocaleString()} people)…`,
       });
-    }).catch((err) => {
-      logger.error("rematch after import failed", { err: String(err) });
-      return null;
-    });
+    }, 2500);
+    try {
+      // refresh materialised matches: pool change affects every RGS
+      rm = await rematch(undefined, quarterId, async ({ done: d, total: t }) => {
+        matchDone = d;
+        matchTotal = t;
+        await report({
+          phase: "matching",
+          done: d,
+          total: t,
+          inserted,
+          updated,
+          failed,
+          message: `Matching ${d} of ${t} requirements against ${poolCount.toLocaleString()} people…`,
+        });
+      }).catch((err) => {
+        logger.error("rematch after import failed", { err: String(err) });
+        return null;
+      });
+    } finally {
+      clearInterval(heartbeat);
+    }
   }
 
   await report({

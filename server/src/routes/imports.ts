@@ -5,7 +5,7 @@ import { env } from "../config/env.js";
 import { h } from "../lib/http.js";
 import { prisma } from "../lib/prisma.js";
 import { audit } from "../lib/audit.js";
-import { badRequest, notFound } from "../lib/errors.js";
+import { badRequest, HttpError, notFound } from "../lib/errors.js";
 import { requirePermission } from "../middleware/auth.js";
 import { commitImport, previewImport } from "../services/ingest/importer.js";
 import { clearImportedData } from "../services/ingest/reset.js";
@@ -126,9 +126,17 @@ importsRouter.post(
   "/reset",
   requirePermission("settings:write"),
   h(async (req, res) => {
-    const cleared = await clearImportedData();
-    await audit(req.user!.id, "import.reset", "ImportBatch", "all", cleared);
-    res.json({ ok: true, ...cleared });
+    try {
+      const cleared = await clearImportedData();
+      await audit(req.user!.id, "import.reset", "ImportBatch", "all", cleared);
+      res.json({ ok: true, ...cleared });
+    } catch (err) {
+      throw new HttpError(
+        500,
+        `Could not reset imported data: ${err instanceof Error ? err.message : String(err)}`,
+        "RESET_FAILED",
+      );
+    }
   }),
 );
 

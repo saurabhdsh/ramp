@@ -86,6 +86,7 @@ export async function commitImportWithProgress<T>(
   let buffer = "";
   let result: T | undefined;
   let streamError: ApiError | undefined;
+  let lastPhase: ImportStreamProgress["phase"] | undefined;
 
   const handleLine = (line: string) => {
     const trimmed = line.trim();
@@ -97,8 +98,9 @@ export async function commitImportWithProgress<T>(
       return;
     }
     if (msg.type === "progress") {
+      lastPhase = (msg.phase as ImportStreamProgress["phase"]) || "importing";
       onProgress({
-        phase: (msg.phase as ImportStreamProgress["phase"]) || "importing",
+        phase: lastPhase,
         done: msg.done ?? 0,
         total: msg.total ?? 0,
         inserted: msg.inserted ?? 0,
@@ -113,20 +115,41 @@ export async function commitImportWithProgress<T>(
     }
   };
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (value) {
-      buffer += decoder.decode(value, { stream: true });
-      const parts = buffer.split("\n");
-      buffer = parts.pop() ?? "";
-      for (const line of parts) handleLine(line);
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (value) {
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split("\n");
+        buffer = parts.pop() ?? "";
+        for (const line of parts) handleLine(line);
+      }
+      if (done) break;
     }
-    if (done) break;
+  } catch {
+    // Browser / proxy dropped the stream (common during long matching).
+    if (result !== undefined) return result;
+    const hint =
+      lastPhase === "matching"
+        ? "Connection dropped while matching. The sheet was usually imported already — open Requirements to confirm, or re-import / rematch if coverage looks empty."
+        : lastPhase === "intelligence" || lastPhase === "importing"
+          ? "Connection dropped during import. Check Imports history — the batch may still have completed on the server."
+          : "Network error during import. Check Imports history and try again.";
+    throw new ApiError(hint, 0, "NETWORK");
   }
   if (buffer.trim()) handleLine(buffer);
 
   if (streamError) throw streamError;
-  if (result === undefined) throw new ApiError("Import finished without a result", 500);
+  if (result === undefined) {
+    if (lastPhase === "matching") {
+      throw new ApiError(
+        "Connection closed during matching. The sheet was usually imported — check Requirements, then rematch if needed.",
+        0,
+        "NETWORK",
+      );
+    }
+    throw new ApiError("Import finished without a result", 500);
+  }
   return result;
 }
 
