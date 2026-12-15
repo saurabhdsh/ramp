@@ -63,16 +63,23 @@ At the top of the page you can:
 
 ### What each column means
 
-1. **RGS** — ID, priority, and account  
-2. **Role** — functional role / title only  
-3. **Primary Skills** — skill name only from Column C (e.g. `Core Java E2` → **Core Java**)  
-4. **Secondary Skills** — skill names from Secondary Competency  
-5. **Extracted Proficiency** — band parsed from the cell (e.g. `Core Java E2` → **E2**)  
-6. **Location / experience** — place(s), years, grade  
-7. **Need by** — required start date  
-8. **Staffable fits** — how many Exact + Strong + Partial people fit  
-9. **Best** — best score among stored matches  
-10. **Requirement Status** — status from the sheet  
+1. **RGS** — requirement ID  
+2. **Account** — customer / account  
+3. **Priority** — P1 / P2 / P3  
+4. **Role** — functional role / title  
+5. **Primary Skills** — skill name from Column C (e.g. `Core Java E2` → **Core Java**)  
+6. **Secondary Skills** — from Secondary Competency  
+7. **Extracted Proficiency** — band from the cell (e.g. `Core Java E2` → **E2**)  
+8. **Location** — place(s)  
+9. **Experience** — years range  
+10. **Grade** — grade band  
+11. **Need by** — required start date  
+12. **Exact / Strong / Partial** — staffable fit counts  
+13. **Best** — best score among stored matches  
+14. **Pipeline** — people already in fulfilment for this RGS  
+15. **Requirement Status** — status from the sheet  
+
+Scroll sideways on the table to see every column. Use **Extract matches** to download a quarter matching sheet with the same filters as Command center.
 
 Click any row to open the detail page.
 

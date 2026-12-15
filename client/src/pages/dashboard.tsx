@@ -1,7 +1,10 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { Download } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api } from "../lib/api";
+import { MatchingExtractPanel } from "../components/MatchingExtractPanel";
 import { Card, ErrorState, MetricCard, PageHeader, PageLoading, PriorityBadge, fmtDate, Button } from "../components/ui";
 
 type Dash = {
@@ -34,6 +37,7 @@ const FULFIL_COLORS: Record<string, string> = { EXACT: "var(--exact)", STRONG: "
 const FULFIL_LABEL: Record<string, string> = { EXACT: "Exact profiles available", STRONG: "Strong fits only", PARTIAL: "Partial fits only", NONE: "No fit in pool" };
 
 export function DashboardPage() {
+  const [extractOpen, setExtractOpen] = useState(false);
   const q = useQuery({
     queryKey: ["dashboard"],
     queryFn: () => api<Dash>("/api/dashboard"),
@@ -47,12 +51,16 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-8">
+      <MatchingExtractPanel open={extractOpen} onClose={() => setExtractOpen(false)} />
       <PageHeader
         eyebrow="Operations"
         title="Command center"
         subtitle="Open RGS and the talent pool, taken from the sheets you imported."
         actions={
           <>
+            <Button variant="ghost" onClick={() => setExtractOpen(true)}>
+              <Download size={14} /> Extract matches
+            </Button>
             <Link to="/imports">
               <Button variant="ghost">Import sheets</Button>
             </Link>
@@ -103,7 +111,14 @@ export function DashboardPage() {
       </section>
 
       {d.matching && (
-        <Card title="Matching details">
+        <Card
+          title="Matching details"
+          actions={
+            <button type="button" className="text-[12px] text-[var(--accent)] hover:underline" onClick={() => setExtractOpen(true)}>
+              Extract matching sheet
+            </button>
+          }
+        >
           <p className="text-[13px] text-[var(--ink-muted)]">
             Matching{" "}
             <span className="font-semibold text-[var(--ink)] tabular">{d.matching.requirements.toLocaleString()}</span>{" "}

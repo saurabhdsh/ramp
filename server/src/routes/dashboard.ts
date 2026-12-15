@@ -5,6 +5,8 @@ import { prisma } from "../lib/prisma.js";
 import { requirePermission } from "../middleware/auth.js";
 import { ACTIVE_RGS_STATUSES } from "../services/matching/service.js";
 import { activeQuarterId, qProf, qReq } from "../services/quarters/context.js";
+import { audit } from "../lib/audit.js";
+import { matchingExtractWorkbook, previewMatchingExtract } from "../services/export/matchingExtract.js";
 
 export const dashboardRouter = Router();
 
@@ -229,5 +231,45 @@ dashboardRouter.get(
     };
     dashCache.set(cacheKey, { at: Date.now(), payload });
     res.json(payload);
+  }),
+);
+
+/** Preview how many RGS / match rows a quarter matching extract will produce. */
+dashboardRouter.get(
+  "/matching-extract/preview",
+  requirePermission("export:read"),
+  h(async (req, res) => {
+    res.json(
+      await previewMatchingExtract({
+        topN: Number(req.query.topN ?? 3),
+        rgsMatchCount: String(req.query.rgsMatchCount ?? "gte1") as "any" | "eq1" | "gte1" | "gte3" | "gte5",
+        minTier: String(req.query.minTier ?? "PARTIAL") as "EXACT" | "STRONG" | "PARTIAL",
+        priority: String(req.query.priority ?? "").trim() || undefined,
+        includeAllocated: req.query.includeAllocated === "true",
+      }),
+    );
+  }),
+);
+
+/** Download the filtered matching sheet for the active quarter. */
+dashboardRouter.get(
+  "/matching-extract",
+  requirePermission("export:read"),
+  h(async (req, res) => {
+    const { buffer, filename, preview } = await matchingExtractWorkbook({
+      topN: Number(req.query.topN ?? 3),
+      rgsMatchCount: String(req.query.rgsMatchCount ?? "gte1") as "any" | "eq1" | "gte1" | "gte3" | "gte5",
+      minTier: String(req.query.minTier ?? "PARTIAL") as "EXACT" | "STRONG" | "PARTIAL",
+      priority: String(req.query.priority ?? "").trim() || undefined,
+      includeAllocated: req.query.includeAllocated === "true",
+    });
+    await audit(req.user!.id, "dashboard.matching_extract", "Quarter", preview.quarterId, {
+      ...preview.filters,
+      rgsIncluded: preview.rgsIncluded,
+      matchRows: preview.matchRows,
+    });
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.send(Buffer.from(buffer as ArrayBuffer));
   }),
 );

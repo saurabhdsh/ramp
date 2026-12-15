@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight, Download, Loader2, RefreshCw, Search, Slider
 import { api, downloadFile, qs } from "../lib/api";
 import type { MatchItem, Stage, Tier } from "../lib/types";
 import { useAuth } from "../stores/auth";
+import { MatchingExtractPanel } from "../components/MatchingExtractPanel";
 import {
   AvailabilityBadge, Avatar, Button, Card, EmptyState, ErrorState, MetricCard, PageHeader, Pager, PriorityBadge, REQUIREMENT_STATUS_LABEL, RgsStatusBadge, ScoreBar,
   PageLoading, Skeleton, SkillChip, StageBadge, TierBadge, Toggle, fmtDate, inputClass, selectClass, td, th,
@@ -54,6 +55,7 @@ export function RequirementsPage() {
   const [params, setParams] = useSearchParams();
   const nav = useNavigate();
   const [q, setQ] = useState(params.get("q") ?? "");
+  const [extractOpen, setExtractOpen] = useState(false);
   const requirementStatus = params.get("requirementStatus") ?? "";
   const status = params.get("status") ?? (requirementStatus ? "ALL" : "ACTIVE");
   const priority = params.get("priority") ?? "";
@@ -80,14 +82,20 @@ export function RequirementsPage() {
 
   return (
     <div className="space-y-6">
+      <MatchingExtractPanel open={extractOpen} onClose={() => setExtractOpen(false)} />
       <PageHeader
         eyebrow="Demand"
         title="Requirements (RGS)"
         subtitle="Every open RGS, and how many people are a staffable Exact / Strong / Partial fit under current matching rules — not the size of the talent pool."
         actions={
-          <Link to="/imports">
-            <Button>Import RGS sheet</Button>
-          </Link>
+          <>
+            <Button variant="ghost" onClick={() => setExtractOpen(true)}>
+              <Download size={14} /> Extract matches
+            </Button>
+            <Link to="/imports">
+              <Button>Import RGS sheet</Button>
+            </Link>
+          </>
         }
       />
       <p className="text-[12px] text-[var(--ink-muted)]">
@@ -228,24 +236,31 @@ export function RequirementsPage() {
           {searching ? (
             <div className="pointer-events-none absolute inset-0 z-10 bg-white/40" aria-hidden />
           ) : null}
-          <table className="w-full">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[1280px]">
             <thead className="border-b border-[var(--line)] bg-[var(--bg-raised)]">
               <tr>
                 <th className={th}>RGS</th>
+                <th className={th}>Account</th>
+                <th className={th}>Priority</th>
                 <th className={th}>Role</th>
                 <th className={th}>Primary Skills</th>
                 <th className={th}>Secondary Skills</th>
                 <th className={th}>Extracted Proficiency</th>
-                <th className={th}>Location / exp</th>
+                <th className={th}>Location</th>
+                <th className={th}>Experience</th>
+                <th className={th}>Grade</th>
                 <th className={th}>Need by</th>
-                <th className={th}>Staffable fits</th>
+                <th className={th}>Exact</th>
+                <th className={th}>Strong</th>
+                <th className={th}>Partial</th>
                 <th className={th}>Best</th>
+                <th className={th}>Pipeline</th>
                 <th className={th}>Requirement Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--line-soft)]">
               {list.data!.items.map((r) => {
-                const fits = r.exact + r.strong + r.partial;
                 // Column C "Core Java E2" → Primary = Core Java, Extracted Proficiency = E2
                 const primarySkills = r.primary?.length ? r.primary : r.mandatory.slice(0, 1);
                 const secondarySkills = r.secondary?.length ? r.secondary : r.desired;
@@ -267,7 +282,7 @@ export function RequirementsPage() {
                 const textCell = (text: string | null, title?: string) => (
                   <td className={td}>
                     {text ? (
-                      <div className="max-w-[160px] text-[12px] leading-snug text-[var(--ink)]" title={title ?? text}>
+                      <div className="max-w-[180px] whitespace-normal text-[12px] leading-snug text-[var(--ink)]" title={title ?? text}>
                         {text}
                       </div>
                     ) : (
@@ -278,16 +293,20 @@ export function RequirementsPage() {
                 return (
                 <tr key={r.id} className="table-row cursor-pointer" onClick={() => nav(`/requirements/${r.id}`)}>
                   <td className={td}>
-                    <div className="flex items-center gap-2">
-                      <PriorityBadge priority={r.priority} />
-                      <Link to={`/requirements/${r.id}`} className="font-mono text-[13px] font-semibold text-[var(--accent)]" onClick={(e) => e.stopPropagation()}>
-                        {r.rgsId}
-                      </Link>
-                    </div>
-                    <div className="mt-1 text-[11px] text-[var(--ink-muted)]">{r.account}</div>
+                    <Link to={`/requirements/${r.id}`} className="font-mono text-[13px] font-semibold text-[var(--accent)]" onClick={(e) => e.stopPropagation()}>
+                      {r.rgsId}
+                    </Link>
                   </td>
                   <td className={td}>
-                    <div className="max-w-[200px] font-medium">{r.title}</div>
+                    <div className="max-w-[140px] text-[12px] text-[var(--ink)]" title={r.account ?? undefined}>
+                      {r.account ?? "—"}
+                    </div>
+                  </td>
+                  <td className={td}>
+                    <PriorityBadge priority={r.priority} />
+                  </td>
+                  <td className={td}>
+                    <div className="max-w-[200px] text-[13px] font-medium" title={r.title}>{r.title}</div>
                   </td>
                   {textCell(primaryText)}
                   {textCell(secondaryText)}
@@ -296,40 +315,26 @@ export function RequirementsPage() {
                     proficiencyRows.map((s) => `${s.name} ${s.proficiency ?? ""}`.trim()).join(", "),
                   )}
                   <td className={td}>
-                    <div>
+                    <div className="max-w-[140px] text-[12px]">
                       <LocationPlaces location={r.location} />
                     </div>
-                    <div className="text-[11px] text-[var(--ink-muted)]">
-                      {r.experience} · {r.grade ?? "any grade"}
-                    </div>
                   </td>
-                  <td className={td + " whitespace-nowrap"}>{fmtDate(r.startDate)}</td>
+                  <td className={td + " whitespace-nowrap text-[12px]"}>{r.experience}</td>
+                  <td className={td + " whitespace-nowrap text-[12px]"}>{r.grade ?? "—"}</td>
+                  <td className={td + " whitespace-nowrap text-[12px]"}>{fmtDate(r.startDate)}</td>
                   <td className={td}>
-                    {fits === 0 ? (
-                      <div>
-                        <div className="text-[13px] font-semibold text-[#b42318]">No staffable fit</div>
-                        <div className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
-                          Unfit under current matching rules — not because the pool is empty. Open this RGS to see why.
-                        </div>
-                        <div className="mt-1.5 flex gap-1">
-                          <span className="chip border border-[var(--line)] bg-[var(--bg-muted)] text-[var(--ink-faint)]" title="Exact">0 exact</span>
-                          <span className="chip border border-[var(--line)] bg-[var(--bg-muted)] text-[var(--ink-faint)]" title="Strong">0 strong</span>
-                          <span className="chip border border-[var(--line)] bg-[var(--bg-muted)] text-[var(--ink-faint)]" title="Partial">0 partial</span>
-                        </div>
-                      </div>
-                    ) : (
-                      <div>
-                        <div className="tabular text-[15px] font-semibold">{fits}</div>
-                        <div className="text-[11px] text-[var(--ink-muted)]">staffable fits</div>
-                        <div className="mt-1 flex gap-1">
-                          <span className="chip bg-emerald-50 font-semibold text-emerald-700" title="Exact">{r.exact} exact</span>
-                          <span className="chip bg-[#e3f0fd] text-[#0058ae]" title="Strong">{r.strong} strong</span>
-                          <span className="chip bg-amber-50 text-amber-700" title="Partial">{r.partial} partial</span>
-                        </div>
-                      </div>
-                    )}
+                    <span className={`tabular text-[13px] font-semibold ${r.exact ? "text-emerald-700" : "text-[var(--ink-faint)]"}`}>{r.exact}</span>
+                  </td>
+                  <td className={td}>
+                    <span className={`tabular text-[13px] font-semibold ${r.strong ? "text-[#0058ae]" : "text-[var(--ink-faint)]"}`}>{r.strong}</span>
+                  </td>
+                  <td className={td}>
+                    <span className={`tabular text-[13px] font-semibold ${r.partial ? "text-amber-700" : "text-[var(--ink-faint)]"}`}>{r.partial}</span>
                   </td>
                   <td className={td}>{r.bestScore !== null ? <span className="tabular font-semibold">{r.bestScore.toFixed(0)}</span> : <span className="text-[var(--ink-faint)]">—</span>}</td>
+                  <td className={td}>
+                    <span className={`tabular text-[13px] ${r.pipeline ? "font-semibold text-[var(--ink)]" : "text-[var(--ink-faint)]"}`}>{r.pipeline}</span>
+                  </td>
                   <td className={td}>
                     <RgsStatusBadge status={r.status} sheet={r.requirementStatus} />
                   </td>
@@ -338,6 +343,7 @@ export function RequirementsPage() {
               })}
             </tbody>
           </table>
+          </div>
           <div className="border-t border-[var(--line)] px-4 pb-3">
             <Pager page={list.data!.page} pageSize={list.data!.pageSize} total={list.data!.total} onPage={(p) => set("page", String(p))} />
           </div>
