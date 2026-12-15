@@ -7,6 +7,8 @@ const schema = z.object({
   API_PORT: z.coerce.number().default(4100),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   DATABASE_URL: z.string(),
+  /** pg pool size for Prisma adapter — rematch needs headroom beyond the default 10. */
+  DATABASE_POOL_MAX: z.coerce.number().int().min(5).max(50).default(25),
   JWT_ACCESS_SECRET: z.string().min(32),
   JWT_REFRESH_SECRET: z.string().min(32),
   JWT_ACCESS_TTL: z.string().default("30m"),

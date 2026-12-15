@@ -896,8 +896,9 @@ function scheduleBackgroundRematch(
           matchingPoolSize: poolCount,
         });
         const rm = await rematch(undefined, quarterId, async ({ done, total }) => {
-          // Persist every 5 RGS (and always the last) so the UI can show "45 of 733"
-          if (done === total || done - lastPersist >= 5 || done === 1) {
+          // Persist periodically so the UI can show "45 of 733" without thrashing the DB pool
+          const step = total > 1000 ? 25 : 5;
+          if (done === total || done - lastPersist >= step || done === 1) {
             lastPersist = done;
             await patchBatchMatching(batchId, {
               matchingStatus: "running",

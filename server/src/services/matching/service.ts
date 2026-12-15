@@ -220,37 +220,27 @@ export async function rematch(
   });
   let written = 0;
   const total = reqs.length;
-  // When a progress callback is present (import stream), tick every requirement so
-  // proxies do not idle-timeout the NDJSON connection mid-match.
-  const progressEvery = onProgress ? 1 : total > 200 ? 10 : total > 50 ? 5 : 1;
+  // Progress for UI: less chatty on huge books so we do not fight the rematch for pool slots.
+  const progressEvery = onProgress ? (total > 1000 ? 25 : total > 200 ? 10 : 1) : total > 200 ? 10 : total > 50 ? 5 : 1;
   for (let i = 0; i < reqs.length; i++) {
     if (isRematchCancelled(generation)) throw new RematchCancelledError();
     const r = reqs[i];
     const country = countryForStaffing(r.workMode, r.location, r.country);
-    if (country && country !== r.country) {
-      r.country = country;
-      await prisma.requirement.update({ where: { id: r.id }, data: { country } });
-    }
+    const countryChanged = Boolean(country && country !== r.country);
+    if (countryChanged) r.country = country;
     const all = matchRequirement(toRequirementInput(r, index), pool, index, cfg, FULL_POOL);
     const counts = tally(all);
     const top = all.slice(0, env.MATCH_TOP_N);
-    await prisma.$transaction([
-      prisma.requirement.update({
-        where: { id: r.id },
-        data: { poolExact: counts.EXACT, poolStrong: counts.STRONG, poolPartial: counts.PARTIAL },
-      }),
-      prisma.matchResult.deleteMany({ where: { requirementId: r.id } }),
-      prisma.matchResult.createMany({
-        data: top.map((o, i) => ({
-          requirementId: r.id,
-          profileId: o.profileId,
-          score: o.score,
-          tier: o.tier,
-          rank: i + 1,
-          breakdown: o as unknown as Prisma.InputJsonValue,
-        })),
-      }),
-    ]);
+    await persistRequirementMatches(
+      r.id,
+      {
+        ...(countryChanged ? { country } : {}),
+        poolExact: counts.EXACT,
+        poolStrong: counts.STRONG,
+        poolPartial: counts.PARTIAL,
+      },
+      top,
+    );
     written += top.length;
     const done = i + 1;
     if (done === total || done % progressEvery === 0) {
@@ -263,6 +253,71 @@ export async function rematch(
   }
   logger.info("rematch complete", { requirements: reqs.length, written, ms: Date.now() - t0 });
   return { requirements: reqs.length, matches: written, ms: Date.now() - t0 };
+}
+
+function leanBreakdown(o: MatchOutcome): Prisma.InputJsonValue {
+  return {
+    matched: o.matched,
+    partial: o.partial,
+    gaps: o.gaps,
+    flags: o.flags,
+    score: o.score,
+    tier: o.tier,
+    mandatoryCoverage: o.mandatoryCoverage,
+  };
+}
+
+async function persistRequirementMatches(
+  requirementId: string,
+  counts: {
+    country?: string | null;
+    poolExact: number;
+    poolStrong: number;
+    poolPartial: number;
+  },
+  top: MatchOutcome[],
+) {
+  const maxAttempts = 6;
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      await prisma.$transaction(
+        async (tx) => {
+          await tx.requirement.update({
+            where: { id: requirementId },
+            data: {
+              ...(counts.country !== undefined ? { country: counts.country } : {}),
+              poolExact: counts.poolExact,
+              poolStrong: counts.poolStrong,
+              poolPartial: counts.poolPartial,
+            },
+          });
+          await tx.matchResult.deleteMany({ where: { requirementId } });
+          if (top.length) {
+            await tx.matchResult.createMany({
+              data: top.map((o, rank) => ({
+                requirementId,
+                profileId: o.profileId,
+                score: o.score,
+                tier: o.tier,
+                rank: rank + 1,
+                breakdown: leanBreakdown(o),
+              })),
+            });
+          }
+        },
+        { maxWait: 60_000, timeout: 120_000 },
+      );
+      return;
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      const retryable = /Unable to start a transaction|Timed out fetching|connection pool|P2024|timeout/i.test(msg);
+      if (!retryable || attempt === maxAttempts) break;
+      await new Promise((r) => setTimeout(r, Math.min(8_000, 200 * attempt * attempt)));
+    }
+  }
+  throw lastErr;
 }
 
 /** Reverse match: which active RGS does this profile fit best? */
