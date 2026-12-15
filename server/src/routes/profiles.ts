@@ -12,14 +12,14 @@ import { getSkillIndex } from "../services/skills/index.js";
 import { holdsPhrase, skillClause, skillPhrases } from "../services/skills/poolSearch.js";
 import { qProf } from "../services/quarters/context.js";
 
-function orderedSkills<T extends { proficiency: number; skill: { name: string } }>(
+function orderedSkills<T extends { proficiency: number | null; skill: { name: string } }>(
   skills: T[],
   phrases: string[],
   index: Awaited<ReturnType<typeof getSkillIndex>> | null,
 ) {
   const tagged = skills.map((skill) => ({
     ...skill,
-    matched: Boolean(index && phrases.some((phrase) => holdsPhrase(skill.skill.name, skill.proficiency, phrase, index))),
+    matched: Boolean(index && phrases.some((phrase) => holdsPhrase(skill.skill.name, skill.proficiency ?? 0, phrase, index))),
   }));
   const matched = tagged.filter((skill) => skill.matched);
   const rest = tagged.filter((skill) => !skill.matched);

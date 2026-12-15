@@ -2,9 +2,16 @@
  * Skill normalisation: turns messy sheet cells ("Core Java(5 yrs), SpringBoot / K8s; AWS-Lambda")
  * into canonical skills with optional proficiency and years.
  *
+ * Competency cells (Talent Pool AA/AB, Open RGS C) are parsed by the centralized competency
+ * service — see ../competency/. This module keeps SkillIndex resolution and legacy helpers.
+ *
  * Pure functions + an in-memory SkillIndex built from the Skill table. The index is rebuilt
  * after any taxonomy change or import (see skillIndexCache in ./index.ts).
  */
+
+import { parseCompetencyToken, parseTalentPoolCompetencies, toLegacyParsedSkill } from "../competency/parser.js";
+import { isProtectedCompetencyName } from "../competency/normalize.js";
+import type { CompetencyCategory } from "../competency/types.js";
 
 export type SkillMeta = { id: string; name: string; parentId: string | null; category: string };
 
@@ -13,6 +20,15 @@ export type ParsedSkill = {
   token: string;
   proficiency?: number;
   years?: number;
+  proficiencyCode?: string | null;
+  proficiencyFramework?: string | null;
+  experienceMin?: number | null;
+  experienceMax?: number | null;
+  experienceOperator?: string;
+  experienceRaw?: string | null;
+  category?: CompetencyCategory;
+  originalName?: string;
+  sourceColumn?: string | null;
 };
 
 /** Short/ambiguous aliases that are fine as a whole cell but must not be matched inside prose. */
@@ -50,63 +66,48 @@ function stripVersion(s: string) {
   return s.replace(/\s*v?\d+(\.\d+)*(\.x)?\s*\+?$/i, "").trim();
 }
 
-/** Pull "(5 yrs)", "- Expert", ":4", "[3+]" annotations off a token. */
+/**
+ * Pull proficiency / years annotations off a token.
+ * Delegates to the competency parser — never infers proficiency from years.
+ */
 export function parseAnnotations(piece: string): ParsedSkill {
-  let token = piece.trim();
-  let proficiency: number | undefined;
-  let years: number | undefined;
+  let working = piece.trim();
+  let wordProf: number | undefined;
+  // Legacy soft labels: "Apache Kafka - Expert"
+  const wordTail = /\s*(?:-|:|–)\s*([a-z][a-z .]+)$/i.exec(working);
+  if (wordTail) {
+    const frag = wordTail[1].toLowerCase().trim();
+    for (const [w, p] of Object.entries(PROF_WORDS)) {
+      if (frag === w || frag.includes(w)) {
+        wordProf = p;
+        working = working.slice(0, wordTail.index).trim();
+        break;
+      }
+    }
+  }
+  // Legacy parenthetical years without E/L: "Core Java (5 yrs)"
+  let parenYears: number | undefined;
+  const paren = /^(.*)\(([^)]*)\)\s*$/.exec(working);
+  if (paren && !/\b[el]\s*\d\b/i.test(paren[2]) && /(\d+(?:\.\d+)?)\s*(?:yrs?|years?)/i.test(paren[2])) {
+    const y = /(\d+(?:\.\d+)?)/.exec(paren[2]);
+    if (y) {
+      parenYears = Number(y[1]);
+      working = paren[1].trim();
+    }
+  }
 
-  const take = (frag: string) => {
-    const f = frag.toLowerCase();
-    const y = /(\d+(?:\.\d+)?)\s*\+?\s*(?:yrs?|years?|y)\b/.exec(f);
-    if (y) years = Number(y[1]);
-    // TCS competency band written as E3 / E 3 inside [E3 5 Yrs]
-    const band = /\be\s*([1-5])\b/.exec(f);
-    if (band) proficiency = Number(band[1]);
-    const lvl = /\b(?:l|level)\s*([1-5])\b/.exec(f) ?? /\b([1-5])\s*\/\s*5\b/.exec(f);
-    if (lvl) proficiency = Number(lvl[1]);
-    for (const [w, p] of Object.entries(PROF_WORDS)) if (f.includes(w)) proficiency = Math.max(proficiency ?? 0, p);
-    if (!y && !lvl && /^\s*\d+(\.\d+)?\s*\+?\s*$/.test(f) && Number(f.replace("+", "")) <= 30) years = Number(f.replace("+", ""));
+  const parsed = parseCompetencyToken(working, "OTHER", null);
+  const legacy = toLegacyParsedSkill(parsed);
+  let token = legacy.token.replace(FILLER, "").trim() || legacy.token;
+  // Never invent proficiency from years — only from E/L codes or explicit soft words
+  const proficiency = legacy.proficiency ?? wordProf;
+  const years = legacy.years ?? parenYears;
+  return {
+    ...legacy,
+    token,
+    proficiency,
+    years,
   };
-
-  // parenthetical / bracketed
-  token = token.replace(/[([{]([^)\]}]*)[)\]}]/g, (_m, inner: string) => {
-    take(inner);
-    return " ";
-  });
-  // trailing " - Expert", ": 4", " – 5 yrs"
-  const tail = /\s*(?:-|:|–)\s*([a-z0-9 .+/]+)$/i.exec(token);
-  if (tail && (/\d/.test(tail[1]) || Object.keys(PROF_WORDS).some((w) => tail[1].toLowerCase().includes(w)))) {
-    take(tail[1]);
-    token = token.slice(0, tail.index);
-  }
-  // inline "5+ yrs java" / "java 5 years"
-  const inline = /(\d+(?:\.\d+)?)\s*\+?\s*(?:yrs?|years?)\b/i.exec(token);
-  if (inline) {
-    years = years ?? Number(inline[1]);
-    token = token.replace(inline[0], " ");
-  }
-  // TCS sheets often append the band on the skill itself: "Core Java E2", "Articulation L3"
-  const eBand = /\s+e\s*([0-5])\b$/i.exec(token);
-  if (eBand) {
-    proficiency = proficiency ?? Number(eBand[1]);
-    token = token.slice(0, eBand.index).trim();
-  }
-  const lBand = /\s+(?:l|level)\s*([1-5])\b$/i.exec(token);
-  if (lBand) {
-    proficiency = proficiency ?? Number(lBand[1]);
-    token = token.slice(0, lBand.index).trim();
-  }
-  // Practice prefix: "Digital : Kubernetes" → Kubernetes (same skill as k8s / kube)
-  const practice = /^([A-Za-z][A-Za-z0-9 +/&.-]{1,48})\s*:\s+(.+)$/.exec(token);
-  if (practice && practice[2].trim().length >= 2) {
-    token = practice[2].trim();
-  }
-  token = token.replace(/\s+/g, " ").replace(FILLER, "").replace(/^[-•*·\s]+|[-•*·\s.]+$/g, "").trim();
-  if (years !== undefined && proficiency === undefined) {
-    proficiency = years >= 8 ? 5 : years >= 5 ? 4 : years >= 2 ? 3 : 2;
-  }
-  return { raw: piece.trim(), token, proficiency, years };
 }
 
 export class SkillIndex {
@@ -169,20 +170,34 @@ export class SkillIndex {
     return null;
   }
 
-  /** Split a cell into parsed skills. Slashes are split only when the whole token is not a known skill. */
-  split(cell: string | null | undefined): ParsedSkill[] {
+  /**
+   * Split a cell into parsed skills.
+   * Competency-style cells (semicolon + [E2 5 Yrs]) use the competency parser.
+   * Slashes split only when the whole token is not a known or protected skill name.
+   */
+  split(cell: string | null | undefined, category: CompetencyCategory = "OTHER"): ParsedSkill[] {
     if (!cell) return [];
-    const text = String(cell).replace(/\r/g, "\n");
-    const out: ParsedSkill[] = [];
-    // protect delimiters inside brackets: "Java (Spring, Hibernate)" keeps annotation intact only if numeric
+    const text = String(cell);
+    // Talent-pool style: semicolon-separated competency annotations
+    if (/\[[^\]]*\b[eElL]\s*\d/.test(text) || /;\s*[^;]+\[[^\]]+\]/.test(text)) {
+      const rows =
+        category === "SECONDARY"
+          ? parseTalentPoolCompetencies(null, text)
+          : parseTalentPoolCompetencies(text, null).map((r) =>
+              category === "PRIMARY" ? r : { ...r, category: "OTHER" as const },
+            );
+      return rows.filter((r) => r.normalizedName).map((r) => toLegacyParsedSkill(r));
+    }
     const pieces = text
+      .replace(/\r/g, "\n")
       .split(/[,;|\n•·]+|\s+(?:and|&)\s+/i)
       .map((p) => p.trim())
       .filter(Boolean);
+    const out: ParsedSkill[] = [];
     for (const piece of pieces) {
       const parsed = parseAnnotations(piece);
       if (!parsed.token) continue;
-      if (parsed.token.includes("/") && !this.resolve(parsed.token)) {
+      if (parsed.token.includes("/") && !isProtectedCompetencyName(parsed.token) && !this.resolve(parsed.token)) {
         for (const sub of parsed.token.split("/").map((s) => s.trim()).filter(Boolean)) {
           out.push({ ...parsed, token: sub });
         }
@@ -265,5 +280,6 @@ export function splitRequiredOptional(text: string) {
 /** Reject tokens that are sentences or noise rather than skills. */
 export function plausibleSkillToken(token: string) {
   const words = token.split(/\s+/).length;
-  return token.length >= 1 && token.length <= 40 && words <= 5 && /[a-z]/i.test(token) && !/^(na|n\/a|nil|none|tbd|any|others?)$/i.test(token);
+  // Long product names (e.g. SQL Server 2012 Integration Services) are valid competencies.
+  return token.length >= 1 && token.length <= 80 && words <= 12 && /[a-z]/i.test(token) && !/^(na|n\/a|nil|none|tbd|any|others?)$/i.test(token);
 }

@@ -595,7 +595,7 @@ export function skillAsk(phrase: string): { base: string; level: number | null }
   return { base: base || key, level: band ? Number(band[1]) : null };
 }
 
-type SkillHolding = { profileId: string; skillName: string; proficiency: number };
+type SkillHolding = { profileId: string; skillName: string; proficiency: number | null };
 
 /**
  * People who can fill each skill. "Dynatrace E3" counts Dynatrace held at E3 or above.
@@ -641,12 +641,13 @@ export function availableForSkill(skillName: string, holdings: SkillHolding[]): 
   return peopleBySkill([{ id: skillName, name: skillName }], holdings).get(skillName)?.size ?? 0;
 }
 
-/** E-level written on the skill name wins. Otherwise the stored proficiency is the band. */
-export function heldLevel(skillName: string, proficiency: number): number {
-  const band = /\be\s*([1-5])\b/.exec(headerKey(skillName));
+/** E-level written on the skill name wins. Otherwise the stored proficiency is the band. Null → unverified mid (3) for display only. */
+export function heldLevel(skillName: string, proficiency: number | null | undefined): number {
+  const band = /\be\s*([0-5])\b/.exec(headerKey(skillName));
   if (band) return Number(band[1]);
+  if (proficiency == null) return 3;
   const stored = Math.round(proficiency);
-  return stored >= 1 && stored <= 5 ? stored : 3;
+  return stored >= 0 && stored <= 5 ? stored : 3;
 }
 
 /** Skills whose name contains the phrase, or a close spelling such as Dynatarce → Dynatrace. */

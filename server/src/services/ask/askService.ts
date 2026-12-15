@@ -792,6 +792,8 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
       location: null,
       minExperience: null,
       maxExperience: null,
+      skillMinYears: null,
+      minProficiency: null,
       grade: null,
       statuses: [],
       exactOnly: false,
@@ -800,6 +802,8 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
       workMode: null,
       rgsStatus: null,
       availableOnly: false,
+      primaryOnly: false,
+      secondaryOk: false,
     };
     return finish(question, intent, greet, [], t0, userId, "local");
   }
@@ -1043,9 +1047,25 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
         maxExperience: intent.maxExperience,
         grade: intent.grade,
         startDate: null,
-        skills: intent.skills.map((id) => ({ skillId: id, importance: "MANDATORY" as const, minProficiency: null })),
+        skills: intent.skills.map((id) => ({
+          skillId: id,
+          importance: "MANDATORY" as const,
+          minProficiency: intent.minProficiency,
+        })),
       };
-      const filtered = intent.statuses.length ? pool.filter((p) => intent.statuses.includes(p.status)) : pool;
+      let filtered = intent.statuses.length ? pool.filter((p) => intent.statuses.includes(p.status)) : pool;
+      // Competency-specific experience and primary/secondary must bind to the same skill record (no cross-skill leakage).
+      if (intent.skillMinYears != null && intent.skills.length) {
+        filtered = filtered.filter((p) =>
+          intent.skills.every((id) => {
+            const ps = p.skills.get(id);
+            return ps != null && ps.years != null && ps.years >= intent.skillMinYears!;
+          }),
+        );
+      }
+      if (intent.primaryOnly && intent.skills.length) {
+        filtered = filtered.filter((p) => intent.skills.every((id) => p.skills.get(id)?.isPrimary === true));
+      }
       const outcomes = matchRequirement(adhoc, filtered, index, cfg, 50);
       const shown = (intent.exactOnly ? outcomes.filter((o) => o.tier === "EXACT") : outcomes).slice(0, intent.limit);
       const profRows = await prisma.profile.findMany({ where: { id: { in: shown.map((o) => o.profileId) } } });
@@ -1054,9 +1074,11 @@ export async function ask(question: string, userId?: string): Promise<AskRespons
       const skillNames = intent.skills.map((s) => index.name(s));
       blocks.push({ type: "profiles", title: `Profiles with ${skillNames.join(" + ")}`, items: cards });
       const exact = outcomes.filter((o) => o.tier === "EXACT").length;
+      const skillYrs =
+        intent.skillMinYears != null ? ` with ≥${intent.skillMinYears} yrs on that competency` : intent.minExperience ? ` with ${intent.minExperience}+ yrs total experience` : "";
       answer = cards.length
-        ? `Found ${outcomes.length} deployable profile(s) for ${skillNames.join(", ")}${intent.location ? ` around ${intent.location}` : ""}${intent.minExperience ? ` with ${intent.minExperience}+ yrs` : ""}; ${exact} hold every skill directly. Showing the top ${cards.length}.`
-        : `No deployable profile holds ${skillNames.join(", ")}${intent.location ? ` in ${intent.location}` : ""}. Try removing a filter or include releasing profiles.`;
+        ? `Found ${outcomes.length} deployable profile(s) for ${skillNames.join(", ")}${intent.location ? ` around ${intent.location}` : ""}${skillYrs}${intent.minProficiency != null ? ` at E${intent.minProficiency}+` : ""}; ${exact} hold every skill directly. Showing the top ${cards.length}.`
+        : `No deployable profile holds ${skillNames.join(", ")}${intent.location ? ` in ${intent.location}` : ""}${skillYrs}. Try removing a filter or include releasing profiles.`;
       break;
     }
     case "LIST_RGS":

@@ -83,7 +83,7 @@ export const TAXONOMY: TaxonomyRow[] = [
   ["Flutter", "Mobile", ["dart"]],
 
   // ── Cloud ────────────────────────────────────────────────
-  ["AWS", "Cloud", ["amazon web services", "aws cloud"]],
+  ["AWS", "Cloud", ["amazon web services", "aws cloud", "aws cloud computing", "amazon web service", "amazon web service(aws) cloud computing"]],
   ["AWS Lambda", "Cloud", ["lambda"], "AWS"],
   ["AWS EC2", "Cloud", ["ec2"], "AWS"],
   ["AWS S3", "Cloud", ["s3"], "AWS"],
@@ -96,7 +96,7 @@ export const TAXONOMY: TaxonomyRow[] = [
   ["Azure DevOps", "DevOps", ["ado", "vsts", "tfs"], "Azure"],
   ["AKS", "Cloud", ["azure kubernetes service"], "Azure"],
   ["Azure OpenAI", "AI", ["azure open ai"], "Azure"],
-  ["GCP", "Cloud", ["google cloud", "google cloud platform"]],
+  ["GCP", "Cloud", ["google cloud", "google cloud platform", "google cloud computing"]],
   ["BigQuery", "Cloud", ["big query"], "GCP"],
   ["GKE", "Cloud", ["google kubernetes engine"], "GCP"],
   ["OCI", "Cloud", ["oracle cloud", "oracle cloud infrastructure"]],

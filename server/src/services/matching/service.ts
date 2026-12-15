@@ -72,7 +72,21 @@ export async function loadPool(force = false, quarterId = activeQuarterId()): Pr
     status: r.status,
     availableFrom: r.availableFrom,
     isActive: r.isActive,
-    skills: new Map(r.skills.map((s) => [s.skillId, { proficiency: s.proficiency, years: s.years, isPrimary: s.isPrimary }])),
+    skills: new Map(
+      r.skills.map((s) => [
+        s.skillId,
+        {
+          proficiency: s.proficiency,
+          years: s.years,
+          isPrimary: s.isPrimary,
+          proficiencyCode: (s as { proficiencyCode?: string | null }).proficiencyCode ?? null,
+          proficiencyFramework: (s as { proficiencyFramework?: string | null }).proficiencyFramework ?? null,
+          experienceOperator: (s as { experienceOperator?: string | null }).experienceOperator ?? null,
+          originalName: (s as { originalName?: string | null }).originalName ?? null,
+          sourceColumn: (s as { sourceColumn?: string | null }).sourceColumn ?? null,
+        },
+      ]),
+    ),
     engagements: r.pipeline
       .filter((e) => e.requirement.status !== "CANCELLED" && e.requirement.status !== "FULFILLED")
       .map((e) => ({ requirementId: e.requirementId, rgsId: e.requirement.rgsId, stage: e.stage })),

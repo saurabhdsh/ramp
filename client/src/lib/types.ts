@@ -3,7 +3,19 @@ export type Availability = "BENCH" | "RELEASING" | "ALLOCATED" | "NOTICE" | "UNA
 export type Stage = "SHORTLISTED" | "PROPOSED" | "INTERVIEW" | "SELECTED" | "REJECTED" | "WITHDRAWN";
 
 export type Component = { key: string; label: string; score: number; weight: number; detail: string };
-export type SkillEvidence = { skillId: string; name: string; importance: "MANDATORY" | "DESIRED"; kind: "exact" | "specialization" | "parent" | "related" | "missing"; credit: number; via?: string; proficiency?: number; years?: number | null };
+export type SkillEvidence = {
+  skillId: string;
+  name: string;
+  importance: "MANDATORY" | "DESIRED";
+  kind: "exact" | "specialization" | "parent" | "related" | "missing";
+  credit: number;
+  via?: string;
+  proficiency?: number | null;
+  years?: number | null;
+  proficiencyCode?: string | null;
+  isPrimary?: boolean;
+  proficiencyEval?: string;
+};
 
 export type FitBreakdown = {
   technicalFit: number;

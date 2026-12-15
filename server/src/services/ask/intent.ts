@@ -17,6 +17,10 @@ export type Intent = {
   location: string | null;
   minExperience: number | null;
   maxExperience: number | null;
+  /** Competency-specific years (must bind to the named skill — never total experience leakage). */
+  skillMinYears: number | null;
+  /** Required E/L band when the user asked e.g. "Databricks E2". */
+  minProficiency: number | null;
   grade: string | null;
   statuses: AvailabilityStatus[];
   exactOnly: boolean;
@@ -25,6 +29,8 @@ export type Intent = {
   workMode: "offshore" | "onsite" | "remote" | null;
   rgsStatus: "OPEN" | "SOURCING" | "PROPOSED" | "ACTIVE" | null;
   availableOnly: boolean;
+  primaryOnly: boolean;
+  secondaryOk: boolean;
 };
 
 const ACCOUNT_STOP = new Set([
@@ -102,6 +108,19 @@ export function parseIntentRules(q: string, index: SkillIndex): Omit<Intent, "rg
   const skills = index.scanText(q.replace(/\b[A-Z]{0,6}[-_]?\d{4,12}\b/gi, " "));
   const loc = normaliseCities(q);
   const exp = /(\d+(?:\.\d+)?)\s*(?:\+|plus)?\s*(?:-|to)?\s*(\d+(?:\.\d+)?)?\s*(?:yrs?|years?)/.exec(s);
+  // "at least five years of AWS" / "AWS experience is at least 5 years" → competency-specific, not total YOE
+  const skillExp =
+    /(?:at least|>=?\s*)?(\d+(?:\.\d+)?)\s*(?:\+|plus)?\s*(?:yrs?|years?)\s+(?:of\s+)?(?:experience\s+(?:in|on|with)\s+)?/i.test(s) &&
+    /\b(specific|of|in|on|with)\b/.test(s)
+      ? /(\d+(?:\.\d+)?)\s*(?:\+|plus)?\s*(?:yrs?|years?)/i.exec(s)
+      : /\b([a-z0-9.+#/-]{2,40})\s+(?:specific\s+)?experience\s+(?:is\s+)?(?:at\s+least|of\s+at\s+least|>=?\s*)?(\d+(?:\.\d+)?)/i.exec(s);
+  const skillMinYears = /\b(specific|of aws|of java|of [a-z]|experience (?:in|on|with)|yrs? of)\b/i.test(s) && exp
+    ? Number(exp[1])
+    : skillExp
+      ? Number(skillExp[1] ?? skillExp[2])
+      : null;
+  const band = /\b([eElL])\s*([0-5])\b/.exec(q);
+  const minProficiency = band ? Number(band[2]) : null;
   const grade = /\b(c1|c2|c3a|c3b|c4|c5|y)\b/i.exec(q)?.[1]?.toUpperCase() ?? null;
   const statuses: AvailabilityStatus[] = [];
   if (/\bbench|free pool|deployable|available now|immediately\b/.test(s)) statuses.push("BENCH");
@@ -130,8 +149,11 @@ export function parseIntentRules(q: string, index: SkillIndex): Omit<Intent, "rg
     idTokens,
     skills,
     location: loc.cities[0] ?? null,
-    minExperience: exp ? Number(exp[1]) : null,
-    maxExperience: exp?.[2] ? Number(exp[2]) : null,
+    // When the user asks for skill-specific years, do not also treat that figure as total YOE
+    minExperience: skillMinYears != null ? null : exp ? Number(exp[1]) : null,
+    maxExperience: skillMinYears != null ? null : exp?.[2] ? Number(exp[2]) : null,
+    skillMinYears,
+    minProficiency,
     grade,
     statuses,
     exactOnly,
@@ -140,5 +162,7 @@ export function parseIntentRules(q: string, index: SkillIndex): Omit<Intent, "rg
     workMode,
     rgsStatus,
     availableOnly: /\b(available|unallocated|bench)\b/.test(s),
+    primaryOnly: /\bprimary (?:competency|skill)s?\b/.test(s) && !/\bsecondary\b/.test(s),
+    secondaryOk: /\bsecondary (?:competency|skill)s?\b/.test(s) || /\bprimary or secondary\b/.test(s),
   };
 }

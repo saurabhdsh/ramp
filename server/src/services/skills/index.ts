@@ -1,5 +1,6 @@
 import { prisma } from "../../lib/prisma.js";
 import { SkillIndex, normKey, plausibleSkillToken, titleCaseSkill, type ParsedSkill } from "./normalizer.js";
+import { COMPETENCY_NORMALIZATION_VERSION } from "../competency/types.js";
 
 let cached: SkillIndex | null = null;
 
@@ -17,15 +18,44 @@ export function invalidateSkillIndex() {
   cached = null;
 }
 
-export type ResolvedSkill = { skillId: string; proficiency?: number; years?: number; raw: string; created: boolean };
+export type ResolvedSkill = {
+  skillId: string;
+  /** null = sheet omitted proficiency; 0 = E0; never invent a default */
+  proficiency?: number | null;
+  years?: number;
+  raw: string;
+  created: boolean;
+  proficiencyCode?: string | null;
+  proficiencyFramework?: string | null;
+  experienceMin?: number | null;
+  experienceMax?: number | null;
+  experienceOperator?: string;
+  experienceRaw?: string | null;
+  category?: string;
+  originalName?: string;
+  sourceColumn?: string | null;
+  conflicts?: ParsedSkill[];
+  normalizationVersion?: string;
+};
 
 /** Per-import context so newly created skills are reused without rebuilding the index each time. */
 export type ResolveContext = { created: Map<string, string>; newSkills: number };
 export const newResolveContext = (): ResolveContext => ({ created: new Map(), newSkills: 0 });
 
+function betterSkill(a: ParsedSkill, b: ParsedSkill): ParsedSkill {
+  const la = a.proficiency ?? -1;
+  const lb = b.proficiency ?? -1;
+  if (lb !== la) return lb > la ? b : a;
+  if (a.category === "PRIMARY" && b.category !== "PRIMARY") return a;
+  if (b.category === "PRIMARY" && a.category !== "PRIMARY") return b;
+  return a;
+}
+
 /**
  * Resolve parsed tokens to skill ids, creating unknown-but-plausible skills (flagged needsReview)
  * so nothing a sheet says is silently dropped.
+ *
+ * Duplicate competencies collapse to one match row (highest proficiency wins) while conflicts are retained on `conflicts`.
  */
 export async function resolveTokens(
   tokens: ParsedSkill[],
@@ -35,6 +65,8 @@ export async function resolveTokens(
   const index = await getSkillIndex();
   const resolved: ResolvedSkill[] = [];
   const unknown: string[] = [];
+  const byId = new Map<string, { chosen: ParsedSkill; conflicts: ParsedSkill[]; created: boolean }>();
+
   for (const t of tokens) {
     let id = index.resolve(t.token);
     let created = false;
@@ -58,9 +90,38 @@ export async function resolveTokens(
         created = true;
       }
     }
-    if (!resolved.some((r) => r.skillId === id)) {
-      resolved.push({ skillId: id, proficiency: t.proficiency, years: t.years, raw: t.raw, created });
+    const prev = byId.get(id);
+    if (!prev) {
+      byId.set(id, { chosen: t, conflicts: [], created });
+      continue;
     }
+    const winner = betterSkill(prev.chosen, t);
+    const loser = winner === prev.chosen ? t : prev.chosen;
+    const codes = new Set([prev.chosen.proficiencyCode ?? "∅", t.proficiencyCode ?? "∅"]);
+    const conflicts = codes.size > 1 ? [...prev.conflicts, loser] : prev.conflicts;
+    byId.set(id, { chosen: winner, conflicts, created: prev.created || created });
+  }
+
+  for (const [skillId, row] of byId) {
+    const t = row.chosen;
+    resolved.push({
+      skillId,
+      proficiency: t.proficiency,
+      years: t.years ?? t.experienceMin ?? undefined,
+      raw: t.raw,
+      created: row.created,
+      proficiencyCode: t.proficiencyCode,
+      proficiencyFramework: t.proficiencyFramework,
+      experienceMin: t.experienceMin ?? t.years ?? null,
+      experienceMax: t.experienceMax ?? null,
+      experienceOperator: t.experienceOperator,
+      experienceRaw: t.experienceRaw,
+      category: t.category,
+      originalName: t.originalName,
+      sourceColumn: t.sourceColumn,
+      conflicts: row.conflicts,
+      normalizationVersion: COMPETENCY_NORMALIZATION_VERSION,
+    });
   }
   return { resolved, unknown };
 }

@@ -299,14 +299,31 @@ model ProfileSkill {
   id          String  @id @default(uuid())
   profileId   String
   skillId     String
-  /// 1..5 (3 when the sheet gives none)
-  proficiency Int     @default(3)
+  /// 0..5 for E/L bands when known; null when the sheet omitted proficiency (never invent)
+  proficiency Int?
   years       Float?
   isPrimary   Boolean @default(false)
+  /// E2 / L3 as written on the sheet
+  proficiencyCode       String?
+  /// E or L — frameworks are not cross-compared without an approved mapping
+  proficiencyFramework  String?
+  experienceRaw         String?
+  experienceMin         Float?
+  experienceMax         Float?
+  /// EXACT | AT_LEAST | LESS_THAN | RANGE | UNKNOWN
+  experienceOperator    String?
+  originalName          String?
+  /// AA | AB | sheet field id
+  sourceColumn          String?
+  /// Conflicts, raw cell snippets, parse status
+  evidence              Json?
+  normalizationVersion  String?
   profile     Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
   skill       Skill   @relation(fields: [skillId], references: [id])
 
   @@unique([profileId, skillId])
+  @@index([proficiencyCode])
+  @@index([sourceColumn])
 }
 
 /// Materialised top-N matches per requirement, refreshed after every import.
@@ -361,6 +378,8 @@ model ImportBatch {
   newSkills   Int          @default(0)
   mapping     Json?
   errors      Json?
+  /// Post-upload competency intelligence counts and column validation warnings
+  intelligenceSummary Json?
   createdById String?
   createdBy   User?        @relation(fields: [createdById], references: [id])
   createdAt   DateTime     @default(now())

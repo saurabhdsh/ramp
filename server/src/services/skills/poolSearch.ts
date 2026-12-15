@@ -27,10 +27,12 @@ function bandOf(name: string): { base: string; level: number | null } {
 }
 
 /** True when this held skill is one of the reasons the person matched the phrase. */
-export function holdsPhrase(name: string, proficiency: number, phrase: string, index: SkillIndex): boolean {
+export function holdsPhrase(name: string, proficiency: number | null, phrase: string, index: SkillIndex): boolean {
   const asked = bandOf(phrase);
   const held = bandOf(name);
-  const level = held.level ?? (proficiency >= 1 && proficiency <= 5 ? Math.round(proficiency) : 3);
+  const level =
+    held.level ??
+    (proficiency != null && proficiency >= 0 && proficiency <= 5 ? Math.round(proficiency) : 3);
   if (asked.base && held.base === asked.base) return asked.level == null || level >= asked.level;
   const direct = index.resolve(phrase) ?? (asked.base ? index.resolve(asked.base) : null);
   const heldId = index.resolve(name);

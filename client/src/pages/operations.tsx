@@ -407,7 +407,31 @@ type Preview = {
   mapping: Record<string, number | null>; missingRequired: string[]; unknownSkills: { token: string; count: number }[];
 };
 type ImportResult = {
-  batch: { id: string; status: string; totalRows: number; inserted: number; updated: number; failed: number; newSkills: number; errors: { row: number; key?: string; message: string }[] | null };
+  batch: {
+    id: string;
+    status: string;
+    totalRows: number;
+    inserted: number;
+    updated: number;
+    failed: number;
+    newSkills: number;
+    errors: { row: number; key?: string; message: string }[] | null;
+    intelligenceSummary?: {
+      employeesProcessed?: number;
+      primaryCompetencyRecords?: number;
+      secondaryCompetencyRecords?: number;
+      uniqueNormalizedCompetencies?: number;
+      competencyRecordsWithProficiency?: number;
+      malformedCompetencyRecords?: number;
+      employeeTotalExperienceUnavailable?: number;
+      rgsProcessed?: number;
+      competencyRequirementsExtracted?: number;
+      proficiencyRequirementsExtracted?: number;
+      totalExperienceRangesExtracted?: number;
+      requirementsRequiringVerification?: number;
+      columnWarnings?: string[];
+    } | null;
+  };
   deactivated: number;
   closed: number;
   rematch: { requirements: number; matches: number; ms: number } | null;
@@ -728,6 +752,37 @@ function ImportWizard({ kind, quarterId, quarterLabel, onDone }: { kind: "RGS" |
               Re-matched {result.rematch.requirements} active RGS → {result.rematch.matches} ranked matches in {result.rematch.ms} ms.
               {result.closed ? ` ${result.closed} RGS were not in this file and are no longer counted as open.` : ""}
               {result.deactivated ? ` ${result.deactivated} people were not in this file and are no longer in the pool.` : ""}
+            </div>
+          )}
+          {result.batch.intelligenceSummary && (
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--bg-raised)] p-4 text-[12px] text-[var(--ink)]">
+              <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--ink-muted)]">Competency intelligence</div>
+              {kind === "POOL" ? (
+                <ul className="grid gap-1 sm:grid-cols-2">
+                  <li>Employees processed: {(result.batch.intelligenceSummary.employeesProcessed ?? 0).toLocaleString()}</li>
+                  <li>Primary competency records: {(result.batch.intelligenceSummary.primaryCompetencyRecords ?? 0).toLocaleString()}</li>
+                  <li>Secondary competency records: {(result.batch.intelligenceSummary.secondaryCompetencyRecords ?? 0).toLocaleString()}</li>
+                  <li>Unique normalized competencies: {(result.batch.intelligenceSummary.uniqueNormalizedCompetencies ?? 0).toLocaleString()}</li>
+                  <li>With proficiency: {(result.batch.intelligenceSummary.competencyRecordsWithProficiency ?? 0).toLocaleString()}</li>
+                  <li>Malformed competency records: {(result.batch.intelligenceSummary.malformedCompetencyRecords ?? 0).toLocaleString()}</li>
+                  <li>Total experience unavailable: {(result.batch.intelligenceSummary.employeeTotalExperienceUnavailable ?? 0).toLocaleString()}</li>
+                </ul>
+              ) : (
+                <ul className="grid gap-1 sm:grid-cols-2">
+                  <li>RGS processed: {(result.batch.intelligenceSummary.rgsProcessed ?? 0).toLocaleString()}</li>
+                  <li>Competency requirements: {(result.batch.intelligenceSummary.competencyRequirementsExtracted ?? 0).toLocaleString()}</li>
+                  <li>Proficiency requirements: {(result.batch.intelligenceSummary.proficiencyRequirementsExtracted ?? 0).toLocaleString()}</li>
+                  <li>Total experience ranges: {(result.batch.intelligenceSummary.totalExperienceRangesExtracted ?? 0).toLocaleString()}</li>
+                  <li>Requiring verification: {(result.batch.intelligenceSummary.requirementsRequiringVerification ?? 0).toLocaleString()}</li>
+                </ul>
+              )}
+              {(result.batch.intelligenceSummary.columnWarnings?.length ?? 0) > 0 && (
+                <ul className="mt-2 list-disc pl-4 text-[11px] text-amber-700">
+                  {result.batch.intelligenceSummary.columnWarnings!.map((w) => (
+                    <li key={w}>{w}</li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
           {result.batch.errors && result.batch.errors.length > 0 && (

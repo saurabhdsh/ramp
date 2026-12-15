@@ -99,7 +99,7 @@ function toProfileInput(
     status: ProfileInput["status"];
     availableFrom: Date | null;
     isActive: boolean;
-    skills: { skillId: string; proficiency: number; years: number | null; isPrimary: boolean }[];
+    skills: { skillId: string; proficiency: number | null; years: number | null; isPrimary: boolean }[];
     pipeline: { requirementId: string; stage: PipelineStage; requirement: { rgsId: string; status: string } }[];
   },
 ): ProfileInput {

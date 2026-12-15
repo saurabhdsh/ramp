@@ -409,22 +409,32 @@ function Breakdown({ m }: { m: MatchItem }) {
         </div>
       </div>
       <div>
-        <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--ink-muted)]">Skill evidence</div>
+        <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--ink-muted)]">Competency comparison</div>
         <table className="w-full text-[12px]">
+          <thead>
+            <tr className="text-left text-[10px] uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+              <th className="pb-1.5 pr-2 font-semibold">Competency</th>
+              <th className="pb-1.5 pr-2 font-semibold">Match</th>
+              <th className="pb-1.5 pr-2 font-semibold">Proficiency / exp</th>
+              <th className="pb-1.5 text-right font-semibold">Credit</th>
+            </tr>
+          </thead>
           <tbody>
             {m.skills.map((s) => (
               <tr key={s.skillId} className="border-b border-[var(--line-soft)] last:border-0">
                 <td className="py-1.5 pr-2">
                   <span className="font-medium">{s.name}</span>
                   {s.importance === "MANDATORY" && <span className="ml-1 text-[10px] text-[var(--ink-faint)]">must</span>}
+                  {s.isPrimary === true && <span className="ml-1 text-[10px] text-[var(--ink-muted)]">primary</span>}
+                  {s.isPrimary === false && s.kind !== "missing" && <span className="ml-1 text-[10px] text-[var(--ink-muted)]">secondary</span>}
                 </td>
                 <td className="py-1.5 pr-2 text-[var(--ink-muted)]">
                   {KIND_LABEL[s.kind]}
                   {s.via && ` · via ${s.via}`}
                 </td>
                 <td className="py-1.5 pr-2 text-[var(--ink-muted)]">
-                  {s.proficiency ? `L${s.proficiency}` : ""}
-                  {s.years ? ` · ${s.years}y` : ""}
+                  {s.proficiencyCode ?? (s.proficiency != null ? `E${s.proficiency}` : "unverified")}
+                  {s.years != null ? ` · ${s.years}y skill` : ""}
                 </td>
                 <td className="tabular py-1.5 text-right font-semibold" style={{ color: s.credit >= 0.85 ? "var(--exact)" : s.credit > 0 ? "var(--partial)" : "#dc2626" }}>
                   {Math.round(s.credit * 100)}%

@@ -90,7 +90,16 @@ export type RequirementInput = {
   skills: { skillId: string; importance: SkillImportance; minProficiency: number | null }[];
 };
 
-export type ProfileSkillInput = { proficiency: number; years: number | null; isPrimary: boolean };
+export type ProfileSkillInput = {
+  proficiency: number | null;
+  years: number | null;
+  isPrimary: boolean;
+  proficiencyCode?: string | null;
+  proficiencyFramework?: string | null;
+  experienceOperator?: string | null;
+  originalName?: string | null;
+  sourceColumn?: string | null;
+};
 
 export type ProfileInput = {
   id: string;
@@ -119,8 +128,11 @@ export type SkillEvidence = {
   kind: SkillMatchKind;
   credit: number;
   via?: string;
-  proficiency?: number;
+  proficiency?: number | null;
   years?: number | null;
+  proficiencyCode?: string | null;
+  isPrimary?: boolean;
+  proficiencyEval?: string;
 };
 
 export type Component = { key: keyof MatchWeights; label: string; score: number; weight: number; detail: string };
@@ -144,25 +156,33 @@ const DAY = 86_400_000;
 
 // ── Skills ──────────────────────────────────────────────────────────────────
 
-function proficiencyFactor(p: number | undefined, min: number | null) {
-  const prof = p ?? 3;
-  if (min) return prof >= min ? 1 : clamp(1 - (min - prof) * 0.2, 0.4, 1);
-  return prof >= 3 ? 1 : prof === 2 ? 0.85 : 0.7;
+function proficiencyFactor(p: number | null | undefined, min: number | null) {
+  // Missing proficiency → verification credit, never invent a mid-band default
+  if (p == null) return min != null ? 0.55 : 0.7;
+  if (min != null) {
+    if (p >= min) return 1;
+    const gap = min - p;
+    return clamp(1 - gap * 0.25, 0.25, 1);
+  }
+  // E0 is a real (lowest) band — do not treat as "unknown mid"
+  if (p === 0) return 0.45;
+  return p >= 3 ? 1 : p === 2 ? 0.85 : 0.7;
 }
 
 /** "Veeva CRM E2" is Veeva CRM at band 2. The band may live on the skill name or on the stored proficiency. */
 function skillBand(name: string): { base: string; level: number | null } {
   const key = name.toLowerCase().replace(/[^a-z0-9+.]+/g, " ").replace(/\s+/g, " ").trim();
-  const band = /\be\s*([1-5])\b/.exec(key);
-  const base = key.replace(/\be\s*[1-5]\b/g, " ").replace(/\s+/g, " ").trim();
+  const band = /\be\s*([0-5])\b/.exec(key);
+  const base = key.replace(/\be\s*[0-5]\b/g, " ").replace(/\s+/g, " ").trim();
   return { base, level: band ? Number(band[1]) : null };
 }
 
-function heldBand(name: string, proficiency: number | undefined): number {
+function heldBand(name: string, proficiency: number | null | undefined): number | null {
   const named = skillBand(name).level;
-  if (named) return named;
-  const stored = Math.round(proficiency ?? 3);
-  return stored >= 1 && stored <= 5 ? stored : 3;
+  if (named != null) return named;
+  if (proficiency == null) return null;
+  const stored = Math.round(proficiency);
+  return stored >= 0 && stored <= 5 ? stored : null;
 }
 
 export function scoreSkill(
@@ -171,17 +191,42 @@ export function scoreSkill(
   profileSkills: Map<string, ProfileSkillInput>,
   index: SkillIndex,
   floor: number | null = null,
-): { kind: SkillMatchKind; credit: number; via?: string; proficiency?: number; years?: number | null } {
-  const meetsFloor = (level: number | undefined) => !floor || (level ?? 0) >= floor;
+): { kind: SkillMatchKind; credit: number; via?: string; proficiency?: number | null; years?: number | null; proficiencyCode?: string | null; isPrimary?: boolean } {
+  const meetsFloor = (level: number | null | undefined) => !floor || (level != null && level >= floor);
   const direct = profileSkills.get(reqSkillId);
-  if (direct && meetsFloor(heldBand(index.name(reqSkillId), direct.proficiency))) {
-    return { kind: "exact", credit: proficiencyFactor(direct.proficiency, minProficiency), proficiency: direct.proficiency, years: direct.years };
+  const directLevel = direct ? heldBand(index.name(reqSkillId), direct.proficiency) : null;
+  if (direct && meetsFloor(directLevel)) {
+    // Primary vs secondary is a ranking preference only — not an eligibility / credit penalty
+    return {
+      kind: "exact",
+      credit: proficiencyFactor(directLevel ?? direct.proficiency, minProficiency),
+      proficiency: direct.proficiency,
+      years: direct.years,
+      proficiencyCode: direct.proficiencyCode,
+      isPrimary: direct.isPrimary,
+    };
   }
-  let best: { kind: SkillMatchKind; credit: number; via?: string; proficiency?: number; years?: number | null } = { kind: "missing", credit: 0 };
+  let best: {
+    kind: SkillMatchKind;
+    credit: number;
+    via?: string;
+    proficiency?: number | null;
+    years?: number | null;
+    proficiencyCode?: string | null;
+    isPrimary?: boolean;
+  } = { kind: "missing", credit: 0 };
   const consider = (kind: SkillMatchKind, credit: number, viaId: string) => {
     if (credit > best.credit) {
       const ps = profileSkills.get(viaId);
-      best = { kind, credit, via: index.name(viaId), proficiency: ps?.proficiency, years: ps?.years };
+      best = {
+        kind,
+        credit,
+        via: index.name(viaId),
+        proficiency: ps?.proficiency,
+        years: ps?.years,
+        proficiencyCode: ps?.proficiencyCode,
+        isPrimary: ps?.isPrimary,
+      };
     }
   };
   const asked = skillBand(index.name(reqSkillId));
@@ -192,7 +237,7 @@ export function scoreSkill(
       const held = skillBand(index.name(id));
       if (held.base !== asked.base) continue;
       const level = heldBand(index.name(id), ps.proficiency);
-      if (requiredLevel != null && level < requiredLevel) continue;
+      if (requiredLevel != null && (level == null || level < requiredLevel)) continue;
       if (!meetsFloor(level)) continue;
       consider("exact", proficiencyFactor(level, requiredLevel), id);
     }
@@ -200,16 +245,16 @@ export function scoreSkill(
   // profile has a specialisation of the required skill (needs AWS, has AWS Lambda)
   for (const d of index.descendants(reqSkillId)) {
     const ps = profileSkills.get(d);
-    if (ps && meetsFloor(ps.proficiency)) consider("specialization", 0.9 * proficiencyFactor(ps.proficiency, minProficiency), d);
+    const level = ps ? heldBand(index.name(d), ps.proficiency) : null;
+    if (ps && meetsFloor(level)) consider("specialization", 0.9 * proficiencyFactor(level ?? ps.proficiency, minProficiency), d);
   }
   // A proficiency floor is a bar on the required skill. A broader or related skill does not clear it.
   if (floor) return { ...best, credit: round(best.credit, 3) };
-  // profile has the broader skill (needs Spring Boot, has Spring Framework / Java)
+  // Related / parent skills must NOT satisfy mandatory exact eligibility — only ranking credit when no floor.
   index.ancestors(reqSkillId).forEach((a, depth) => {
     const ps = profileSkills.get(a);
     if (ps) consider("parent", (depth === 0 ? 0.6 : 0.4) * proficiencyFactor(ps.proficiency, null), a);
   });
-  // adjacent / transferable skill (needs React, has Angular)
   for (const [rel, w] of index.related.get(reqSkillId) ?? []) {
     const ps = profileSkills.get(rel);
     if (ps) consider("related", w * proficiencyFactor(ps.proficiency, null), rel);
@@ -390,7 +435,15 @@ export function matchProfile(req: RequirementInput, p: ProfileInput, index: Skil
     set.map((s) => {
       let r = scoreSkill(s.skillId, s.minProficiency, p.skills, index, sop.minProficiency);
       if (strict && (r.kind === "parent" || r.kind === "related")) r = { ...r, kind: "missing", credit: 0 };
-      evidence.push({ skillId: s.skillId, name: index.name(s.skillId), importance: s.importance, ...r });
+      const held = p.skills.get(s.skillId);
+      evidence.push({
+        skillId: s.skillId,
+        name: index.name(s.skillId),
+        importance: s.importance,
+        ...r,
+        isPrimary: r.isPrimary ?? held?.isPrimary,
+        proficiencyCode: r.proficiencyCode ?? held?.proficiencyCode,
+      });
       return r.credit;
     });
   const mandCredits = evalSet(mand, sop.mandatoryDirectOnly);
@@ -476,12 +529,16 @@ export function withoutPracticeSkill<T extends { skillId: string; importance: "M
 const TIER_ORDER: Record<MatchTier, number> = { EXACT: 0, STRONG: 1, PARTIAL: 2, STRETCH: 3 };
 const STATUS_ORDER: Record<AvailabilityStatus, number> = { BENCH: 0, RELEASING: 1, ALLOCATED: 2, NOTICE: 3, UNAVAILABLE: 4 };
 
-/** Rank: tier → score → mandatory coverage → bench first → experience closeness. */
+/** Rank: tier → score → mandatory coverage → primary competency hits → bench first. */
 export function rankMatches(outcomes: MatchOutcome[], profiles: Map<string, ProfileInput>): MatchOutcome[] {
+  const primaryHits = (m: MatchOutcome) => m.skills.filter((s) => s.importance === "MANDATORY" && s.kind === "exact" && s.isPrimary).length;
   return outcomes.sort((a, b) => {
     if (TIER_ORDER[a.tier] !== TIER_ORDER[b.tier]) return TIER_ORDER[a.tier] - TIER_ORDER[b.tier];
     if (b.score !== a.score) return b.score - a.score;
     if (b.mandatoryCoverage !== a.mandatoryCoverage) return b.mandatoryCoverage - a.mandatoryCoverage;
+    const paHits = primaryHits(a);
+    const pbHits = primaryHits(b);
+    if (pbHits !== paHits) return pbHits - paHits;
     const pa = profiles.get(a.profileId);
     const pb = profiles.get(b.profileId);
     return (STATUS_ORDER[pa?.status ?? "BENCH"] ?? 9) - (STATUS_ORDER[pb?.status ?? "BENCH"] ?? 9);
