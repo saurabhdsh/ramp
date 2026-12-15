@@ -449,6 +449,111 @@ type QuarterBook = {
 };
 type QuarterList = { selectedId: string; quarters: QuarterBook[] };
 
+type MatchingProgress = {
+  batchId: string;
+  status: "none" | "running" | "done" | "failed" | "queued";
+  done: number;
+  total: number;
+  poolSize: number;
+  matches: number | null;
+  ms: number | null;
+  error: string | null;
+};
+
+/** Live “Matched X of Y RGS” while background rematch runs after Talent Pool / large imports. */
+function BackgroundMatchingProgress({
+  batchId,
+  deactivated,
+  closed,
+}: {
+  batchId: string;
+  deactivated: number;
+  closed: number;
+}) {
+  const qc = useQueryClient();
+  const progress = useQuery({
+    queryKey: ["import-matching", batchId],
+    queryFn: () => api<MatchingProgress>(`/api/imports/${batchId}/matching`),
+    refetchInterval: (q) => {
+      const s = q.state.data?.status;
+      return s === "running" || s === "queued" ? 2000 : false;
+    },
+  });
+
+  const data = progress.data;
+  const done = data?.done ?? 0;
+  const total = data?.total ?? 0;
+  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : data?.status === "done" ? 100 : 8;
+  const running = !data || data.status === "running" || data.status === "queued";
+
+  if (data?.status === "done") {
+    return (
+      <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-3 text-[12px] text-emerald-800">
+        <div className="font-semibold">Matching complete</div>
+        <div className="mt-1">
+          Matched <span className="tabular font-semibold">{(data.done || total).toLocaleString()}</span>
+          {total ? <> of <span className="tabular font-semibold">{total.toLocaleString()}</span></> : null} open RGS
+          {data.poolSize ? <> against <span className="tabular font-semibold">{data.poolSize.toLocaleString()}</span> people</> : null}
+          {data.matches != null ? <> · {data.matches.toLocaleString()} ranked match rows</> : null}
+          {data.ms != null ? <> · {(data.ms / 1000).toFixed(0)}s</> : null}.
+          Exact / Strong / Partial counts are ready on Command center and Requirements.
+        </div>
+        {(deactivated > 0 || closed > 0) && (
+          <div className="mt-1 text-emerald-700/80">
+            {deactivated ? `${deactivated} people left the pool (not in file). ` : ""}
+            {closed ? `${closed} RGS closed (not in file).` : ""}
+          </div>
+        )}
+        <button
+          type="button"
+          className="mt-2 text-[12px] font-medium text-[var(--accent)] hover:underline"
+          onClick={() => {
+            void qc.invalidateQueries({ queryKey: ["dashboard"] });
+            void qc.invalidateQueries({ queryKey: ["requirements"] });
+          }}
+        >
+          Refresh coverage numbers
+        </button>
+      </div>
+    );
+  }
+
+  if (data?.status === "failed") {
+    return (
+      <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-800">
+        Sheet was saved, but background matching failed{data.error ? `: ${data.error}` : "."} Re-import the pool or rematch from Matching settings.
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-xl border border-[#c3daf8] bg-[#f3f8fe] px-3 py-3 text-[12px] text-[#0058ae]">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="font-semibold">Matching in background</span>
+        <span className="tabular shrink-0 font-medium text-[#0058ae]/80">
+          {total > 0 ? `${done.toLocaleString()} / ${total.toLocaleString()} RGS` : "Starting…"}
+        </span>
+      </div>
+      <div className="mt-1 text-[#0058ae]/90">
+        {running
+          ? total > 0
+            ? `Matched ${done.toLocaleString()} of ${total.toLocaleString()} open RGS${data?.poolSize ? ` against ${data.poolSize.toLocaleString()} people` : ""}. Exact / Strong / Partial counts update as this finishes.`
+            : "Sheet saved — starting match against the talent pool…"
+          : null}
+      </div>
+      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/80">
+        <div className="h-full rounded-full bg-[#0071e3] transition-[width] duration-500 ease-out" style={{ width: `${pct}%` }} />
+      </div>
+      {(deactivated > 0 || closed > 0) && (
+        <div className="mt-2 text-[11px] text-[#0058ae]/75">
+          {deactivated ? `${deactivated} people left the pool (not in file). ` : ""}
+          {closed ? `${closed} RGS closed (not in file).` : ""}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ImportWizard({ kind, quarterId, quarterLabel, onDone }: { kind: "RGS" | "POOL"; quarterId: string; quarterLabel: string; onDone: () => void }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -749,12 +854,11 @@ function ImportWizard({ kind, quarterId, quarterLabel, onDone }: { kind: "RGS" |
             ))}
           </div>
           {result.matchingDeferred && (
-            <div className="rounded-xl border border-[#c3daf8] bg-[#f3f8fe] px-3 py-2 text-[12px] text-[#0058ae]">
-              Sheet saved successfully. Matching open RGS against this talent pool is continuing in the background — Exact / Strong / Partial
-              counts on Command center and Requirements will update when it finishes (often a few minutes for large pools). You can leave this page.
-              {result.deactivated ? ` ${result.deactivated} people were not in this file and are no longer in the pool.` : ""}
-              {result.closed ? ` ${result.closed} RGS were not in this file and are no longer counted as open.` : ""}
-            </div>
+            <BackgroundMatchingProgress
+              batchId={result.batch.id}
+              deactivated={result.deactivated}
+              closed={result.closed}
+            />
           )}
           {result.rematch && !result.matchingDeferred && (
             <div className="text-[12px] text-emerald-700">

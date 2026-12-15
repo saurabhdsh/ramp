@@ -709,6 +709,8 @@ export async function commitImport(opts: {
       matchingQueuedAt: new Date().toISOString(),
       matchingPoolSize: poolCount,
       matchingRgsCount: openRgsCount,
+      matchingDone: 0,
+      matchingTotal: openRgsCount,
     };
     await prisma.importBatch
       .update({
@@ -716,7 +718,7 @@ export async function commitImport(opts: {
         data: { intelligenceSummary: summary as Prisma.InputJsonValue },
       })
       .catch(() => undefined);
-    scheduleBackgroundRematch(quarterId, batch.id, poolCount);
+    scheduleBackgroundRematch(quarterId, batch.id, poolCount, openRgsCount);
   } else {
     let matchDone = 0;
     let matchTotal = 0;
@@ -788,58 +790,96 @@ export async function commitImport(opts: {
 /** One rematch at a time — overlapping pool uploads should queue, not thrash the DB. */
 let rematchChain: Promise<void> = Promise.resolve();
 
-function scheduleBackgroundRematch(quarterId: string, batchId: string, poolCount: number) {
+async function patchBatchMatching(
+  batchId: string,
+  patch: Record<string, unknown>,
+) {
+  const prev = await prisma.importBatch.findUnique({
+    where: { id: batchId },
+    select: { intelligenceSummary: true },
+  });
+  const summary =
+    prev?.intelligenceSummary && typeof prev.intelligenceSummary === "object"
+      ? { ...(prev.intelligenceSummary as Record<string, unknown>) }
+      : {};
+  await prisma.importBatch.update({
+    where: { id: batchId },
+    data: { intelligenceSummary: { ...summary, ...patch } as Prisma.InputJsonValue },
+  });
+}
+
+/** Public progress snapshot for the Imports UI (Matched X of Y RGS). */
+export async function getImportMatchingProgress(batchId: string) {
+  const batch = await prisma.importBatch.findUnique({
+    where: { id: batchId },
+    select: { id: true, kind: true, fileName: true, intelligenceSummary: true, finishedAt: true },
+  });
+  if (!batch) return null;
+  const s = (batch.intelligenceSummary ?? {}) as Record<string, unknown>;
+  const status = typeof s.matchingStatus === "string" ? s.matchingStatus : null;
+  if (!status) return { batchId: batch.id, status: "none" as const };
+  return {
+    batchId: batch.id,
+    kind: batch.kind,
+    fileName: batch.fileName,
+    status: status as "running" | "done" | "failed" | "queued",
+    done: Number(s.matchingDone ?? 0),
+    total: Number(s.matchingTotal ?? s.matchingRgsCount ?? 0),
+    poolSize: Number(s.matchingPoolSize ?? 0),
+    matches: s.matchingMatches != null ? Number(s.matchingMatches) : null,
+    ms: s.matchingMs != null ? Number(s.matchingMs) : null,
+    error: typeof s.matchingError === "string" ? s.matchingError : null,
+    finishedAt: typeof s.matchingFinishedAt === "string" ? s.matchingFinishedAt : null,
+  };
+}
+
+function scheduleBackgroundRematch(
+  quarterId: string,
+  batchId: string,
+  poolCount: number,
+  openRgsCount: number,
+) {
   rematchChain = rematchChain
     .then(async () => {
-      logger.info("background rematch starting", { quarterId, batchId, poolCount });
+      logger.info("background rematch starting", { quarterId, batchId, poolCount, openRgsCount });
       const t0 = Date.now();
+      let lastPersist = 0;
       try {
-        const rm = await rematch(undefined, quarterId);
-        const prev = await prisma.importBatch.findUnique({
-          where: { id: batchId },
-          select: { intelligenceSummary: true },
+        await patchBatchMatching(batchId, {
+          matchingStatus: "running",
+          matchingDone: 0,
+          matchingTotal: openRgsCount,
+          matchingPoolSize: poolCount,
         });
-        const summary =
-          prev?.intelligenceSummary && typeof prev.intelligenceSummary === "object"
-            ? { ...(prev.intelligenceSummary as Record<string, unknown>) }
-            : {};
-        await prisma.importBatch.update({
-          where: { id: batchId },
-          data: {
-            intelligenceSummary: {
-              ...summary,
-              matchingStatus: "done",
-              matchingFinishedAt: new Date().toISOString(),
-              matchingRequirements: rm.requirements,
-              matchingMatches: rm.matches,
-              matchingMs: rm.ms,
-            } as Prisma.InputJsonValue,
-          },
+        const rm = await rematch(undefined, quarterId, async ({ done, total }) => {
+          // Persist every 5 RGS (and always the last) so the UI can show "45 of 733"
+          if (done === total || done - lastPersist >= 5 || done === 1) {
+            lastPersist = done;
+            await patchBatchMatching(batchId, {
+              matchingStatus: "running",
+              matchingDone: done,
+              matchingTotal: total,
+              matchingPoolSize: poolCount,
+            }).catch(() => undefined);
+          }
+        });
+        await patchBatchMatching(batchId, {
+          matchingStatus: "done",
+          matchingDone: rm.requirements,
+          matchingTotal: rm.requirements,
+          matchingFinishedAt: new Date().toISOString(),
+          matchingRequirements: rm.requirements,
+          matchingMatches: rm.matches,
+          matchingMs: rm.ms,
         });
         logger.info("background rematch complete", { quarterId, batchId, ...rm, wallMs: Date.now() - t0 });
       } catch (err) {
         logger.error("background rematch failed", { quarterId, batchId, err: String(err) });
-        const prev = await prisma.importBatch.findUnique({
-          where: { id: batchId },
-          select: { intelligenceSummary: true },
-        });
-        const summary =
-          prev?.intelligenceSummary && typeof prev.intelligenceSummary === "object"
-            ? { ...(prev.intelligenceSummary as Record<string, unknown>) }
-            : {};
-        await prisma.importBatch
-          .update({
-            where: { id: batchId },
-            data: {
-              intelligenceSummary: {
-                ...summary,
-                matchingStatus: "failed",
-                matchingError: err instanceof Error ? err.message : String(err),
-                matchingFinishedAt: new Date().toISOString(),
-              } as Prisma.InputJsonValue,
-            },
-          })
-          .catch(() => undefined);
+        await patchBatchMatching(batchId, {
+          matchingStatus: "failed",
+          matchingError: err instanceof Error ? err.message : String(err),
+          matchingFinishedAt: new Date().toISOString(),
+        }).catch(() => undefined);
       }
     })
     .catch((err) => {

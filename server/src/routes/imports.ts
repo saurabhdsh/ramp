@@ -7,7 +7,7 @@ import { prisma } from "../lib/prisma.js";
 import { audit } from "../lib/audit.js";
 import { badRequest, HttpError, notFound } from "../lib/errors.js";
 import { requirePermission } from "../middleware/auth.js";
-import { commitImport, previewImport } from "../services/ingest/importer.js";
+import { commitImport, getImportMatchingProgress, previewImport } from "../services/ingest/importer.js";
 import { clearImportedData } from "../services/ingest/reset.js";
 import { templateWorkbook } from "../services/export/excel.js";
 import { activeQuarterId } from "../services/quarters/context.js";
@@ -148,6 +148,16 @@ importsRouter.get(
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     res.setHeader("Content-Disposition", `attachment; filename="RAMP_${kind === "RGS" ? "RGS" : "Talent_Pool"}_template.xlsx"`);
     res.send(Buffer.from(buf as ArrayBuffer));
+  }),
+);
+
+importsRouter.get(
+  "/:id/matching",
+  requirePermission("import:write", "requirement:read", "dashboard:read"),
+  h(async (req, res) => {
+    const progress = await getImportMatchingProgress(req.params.id);
+    if (!progress) throw notFound();
+    res.json(progress);
   }),
 );
 
