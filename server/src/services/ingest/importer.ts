@@ -499,6 +499,7 @@ export async function commitImport(opts: {
   const keyField = opts.kind === "RGS" ? "rgsId" : "employeeId";
   const progressEvery = total > 2000 ? 25 : total > 500 ? 10 : 5;
   const rowNoun = opts.kind === "RGS" ? "requirements" : "people";
+  let importDone = 0;
 
   await report({
     phase: "importing",
@@ -510,43 +511,61 @@ export async function commitImport(opts: {
     message: `Importing 0 of ${total} ${rowNoun}…`,
   });
 
-  for (let i = 0; i < grid.rows.length; i++) {
-    const row = grid.rows[i];
-    const excelRow = grid.rowNumbers[i] ?? grid.headerRow + 1 + i;
-    const key = asText(cell(row, mapping, keyField))?.replace(/\.0$/, "") ?? undefined;
-    const priorInFile = Boolean(key && seenKeys.has(key));
-    if (key && priorInFile) {
-      errors.push({ row: excelRow, key, message: "Duplicate key in file — later row wins" });
-    }
-    if (key) seenKeys.add(key);
-    try {
-      const r =
-        opts.kind === "RGS"
-          ? await commitRequirementRow(grid, row, mapping, batch.id, ctx, quarterId, priorInFile, competencyStats)
-          : await commitProfileRow(grid, row, mapping, batch.id, ctx, quarterId, competencyStats);
-      if (r === "inserted") inserted++;
-      else updated++;
-    } catch (err) {
-      errors.push({ row: excelRow, key, message: err instanceof Error ? err.message : String(err) });
-    }
+  // Heartbeat during long Talent Pool / RGS row loops so proxies do not idle-drop the stream.
+  const importHeartbeat = setInterval(() => {
+    void report({
+      phase: "importing",
+      done: importDone,
+      total,
+      inserted,
+      updated,
+      failed: errors.filter((e) => !e.message.startsWith("Duplicate")).length,
+      message: `Importing ${importDone} of ${total} ${rowNoun}…`,
+    });
+  }, 2500);
 
-    const done = i + 1;
-    const failedSoFar = errors.filter((e) => !e.message.startsWith("Duplicate")).length;
-    if (done === total || done % progressEvery === 0) {
-      await prisma.importBatch.update({
-        where: { id: batch.id },
-        data: { inserted, updated, failed: failedSoFar, newSkills: ctx.newSkills },
-      }).catch(() => undefined);
-      await report({
-        phase: "importing",
-        done,
-        total,
-        inserted,
-        updated,
-        failed: failedSoFar,
-        message: `Importing ${done} of ${total} ${rowNoun}…`,
-      });
+  try {
+    for (let i = 0; i < grid.rows.length; i++) {
+      const row = grid.rows[i];
+      const excelRow = grid.rowNumbers[i] ?? grid.headerRow + 1 + i;
+      const key = asText(cell(row, mapping, keyField))?.replace(/\.0$/, "") ?? undefined;
+      const priorInFile = Boolean(key && seenKeys.has(key));
+      if (key && priorInFile) {
+        errors.push({ row: excelRow, key, message: "Duplicate key in file — later row wins" });
+      }
+      if (key) seenKeys.add(key);
+      try {
+        const r =
+          opts.kind === "RGS"
+            ? await commitRequirementRow(grid, row, mapping, batch.id, ctx, quarterId, priorInFile, competencyStats)
+            : await commitProfileRow(grid, row, mapping, batch.id, ctx, quarterId, competencyStats);
+        if (r === "inserted") inserted++;
+        else updated++;
+      } catch (err) {
+        errors.push({ row: excelRow, key, message: err instanceof Error ? err.message : String(err) });
+      }
+
+      const done = i + 1;
+      importDone = done;
+      const failedSoFar = errors.filter((e) => !e.message.startsWith("Duplicate")).length;
+      if (done === total || done % progressEvery === 0) {
+        await prisma.importBatch.update({
+          where: { id: batch.id },
+          data: { inserted, updated, failed: failedSoFar, newSkills: ctx.newSkills },
+        }).catch(() => undefined);
+        await report({
+          phase: "importing",
+          done,
+          total,
+          inserted,
+          updated,
+          failed: failedSoFar,
+          message: `Importing ${done} of ${total} ${rowNoun}…`,
+        });
+      }
     }
+  } finally {
+    clearInterval(importHeartbeat);
   }
 
   const failed = errors.filter((e) => !e.message.startsWith("Duplicate")).length;
@@ -635,7 +654,20 @@ export async function commitImport(opts: {
   });
 
   const poolCount = await prisma.profile.count({ where: { quarterId, isActive: true } });
+  const openRgsCount = await prisma.requirement.count({
+    where: { quarterId, status: { in: ["OPEN", "SOURCING", "PROPOSED"] } },
+  });
   let rm: { requirements: number; matches: number; ms: number } | null = null;
+  let matchingDeferred = false;
+
+  // Talent Pool rematch is O(open RGS × pool) and routinely exceeds Azure's HTTP timeout.
+  // Always finish the import response first; rematch continues in the background.
+  // Same for large RGS imports against a non-trivial pool.
+  const shouldDeferRematch =
+    loaded &&
+    poolCount > 0 &&
+    openRgsCount > 0 &&
+    (opts.kind === "POOL" || poolCount >= 200 || openRgsCount >= 150);
 
   if (!loaded) {
     // nothing useful to match
@@ -649,6 +681,42 @@ export async function commitImport(opts: {
       failed,
       message: "No talent pool in this quarter yet — matching skipped",
     });
+  } else if (openRgsCount === 0) {
+    await report({
+      phase: "matching",
+      done: 0,
+      total: 0,
+      inserted,
+      updated,
+      failed,
+      message: "No open RGS in this quarter yet — matching skipped",
+    });
+  } else if (shouldDeferRematch) {
+    matchingDeferred = true;
+    await report({
+      phase: "matching",
+      done: 0,
+      total: openRgsCount,
+      inserted,
+      updated,
+      failed,
+      message: `Sheet saved. Matching ${openRgsCount.toLocaleString()} RGS against ${poolCount.toLocaleString()} people continues in the background…`,
+    });
+    const summary = {
+      normalizationVersion: COMPETENCY_NORMALIZATION_VERSION,
+      ...competencyStats,
+      matchingStatus: "running" as const,
+      matchingQueuedAt: new Date().toISOString(),
+      matchingPoolSize: poolCount,
+      matchingRgsCount: openRgsCount,
+    };
+    await prisma.importBatch
+      .update({
+        where: { id: batch.id },
+        data: { intelligenceSummary: summary as Prisma.InputJsonValue },
+      })
+      .catch(() => undefined);
+    scheduleBackgroundRematch(quarterId, batch.id, poolCount);
   } else {
     let matchDone = 0;
     let matchTotal = 0;
@@ -661,8 +729,6 @@ export async function commitImport(opts: {
       failed,
       message: `Matching against talent pool (${poolCount.toLocaleString()} people)…`,
     });
-    // Keep the NDJSON stream alive — Azure / reverse proxies often drop idle connections
-    // during long rematches and the browser surfaces that as a generic network error.
     const heartbeat = setInterval(() => {
       void report({
         phase: "matching",
@@ -678,7 +744,6 @@ export async function commitImport(opts: {
       });
     }, 2500);
     try {
-      // refresh materialised matches: pool change affects every RGS
       rm = await rematch(undefined, quarterId, async ({ done: d, total: t }) => {
         matchDone = d;
         matchTotal = t;
@@ -707,8 +772,77 @@ export async function commitImport(opts: {
     inserted,
     updated,
     failed,
-    message: "Import complete",
+    message: matchingDeferred
+      ? "Import complete — matching continues in the background"
+      : "Import complete",
   });
 
-  return { batch: done, deactivated, closed, rematch: rm, intelligence };
+  // Re-read batch so intelligenceSummary includes matchingStatus when deferred
+  const batchOut = matchingDeferred
+    ? await prisma.importBatch.findUnique({ where: { id: batch.id } }).then((b) => b ?? done)
+    : done;
+
+  return { batch: batchOut, deactivated, closed, rematch: rm, intelligence, matchingDeferred };
+}
+
+/** One rematch at a time — overlapping pool uploads should queue, not thrash the DB. */
+let rematchChain: Promise<void> = Promise.resolve();
+
+function scheduleBackgroundRematch(quarterId: string, batchId: string, poolCount: number) {
+  rematchChain = rematchChain
+    .then(async () => {
+      logger.info("background rematch starting", { quarterId, batchId, poolCount });
+      const t0 = Date.now();
+      try {
+        const rm = await rematch(undefined, quarterId);
+        const prev = await prisma.importBatch.findUnique({
+          where: { id: batchId },
+          select: { intelligenceSummary: true },
+        });
+        const summary =
+          prev?.intelligenceSummary && typeof prev.intelligenceSummary === "object"
+            ? { ...(prev.intelligenceSummary as Record<string, unknown>) }
+            : {};
+        await prisma.importBatch.update({
+          where: { id: batchId },
+          data: {
+            intelligenceSummary: {
+              ...summary,
+              matchingStatus: "done",
+              matchingFinishedAt: new Date().toISOString(),
+              matchingRequirements: rm.requirements,
+              matchingMatches: rm.matches,
+              matchingMs: rm.ms,
+            } as Prisma.InputJsonValue,
+          },
+        });
+        logger.info("background rematch complete", { quarterId, batchId, ...rm, wallMs: Date.now() - t0 });
+      } catch (err) {
+        logger.error("background rematch failed", { quarterId, batchId, err: String(err) });
+        const prev = await prisma.importBatch.findUnique({
+          where: { id: batchId },
+          select: { intelligenceSummary: true },
+        });
+        const summary =
+          prev?.intelligenceSummary && typeof prev.intelligenceSummary === "object"
+            ? { ...(prev.intelligenceSummary as Record<string, unknown>) }
+            : {};
+        await prisma.importBatch
+          .update({
+            where: { id: batchId },
+            data: {
+              intelligenceSummary: {
+                ...summary,
+                matchingStatus: "failed",
+                matchingError: err instanceof Error ? err.message : String(err),
+                matchingFinishedAt: new Date().toISOString(),
+              } as Prisma.InputJsonValue,
+            },
+          })
+          .catch(() => undefined);
+      }
+    })
+    .catch((err) => {
+      logger.error("background rematch chain error", { err: String(err) });
+    });
 }

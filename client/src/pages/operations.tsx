@@ -435,6 +435,7 @@ type ImportResult = {
   deactivated: number;
   closed: number;
   rematch: { requirements: number; matches: number; ms: number } | null;
+  matchingDeferred?: boolean;
 };
 type Batch = { id: string; kind: string; fileName: string; sheetName: string | null; status: string; totalRows: number; inserted: number; updated: number; failed: number; newSkills: number; createdAt: string; createdBy: { name: string } | null; quarter?: { label: string } | null };
 type QuarterBook = {
@@ -747,7 +748,15 @@ function ImportWizard({ kind, quarterId, quarterLabel, onDone }: { kind: "RGS" |
               </div>
             ))}
           </div>
-          {result.rematch && (
+          {result.matchingDeferred && (
+            <div className="rounded-xl border border-[#c3daf8] bg-[#f3f8fe] px-3 py-2 text-[12px] text-[#0058ae]">
+              Sheet saved successfully. Matching open RGS against this talent pool is continuing in the background — Exact / Strong / Partial
+              counts on Command center and Requirements will update when it finishes (often a few minutes for large pools). You can leave this page.
+              {result.deactivated ? ` ${result.deactivated} people were not in this file and are no longer in the pool.` : ""}
+              {result.closed ? ` ${result.closed} RGS were not in this file and are no longer counted as open.` : ""}
+            </div>
+          )}
+          {result.rematch && !result.matchingDeferred && (
             <div className="text-[12px] text-emerald-700">
               Re-matched {result.rematch.requirements} active RGS → {result.rematch.matches} ranked matches in {result.rematch.ms} ms.
               {result.closed ? ` ${result.closed} RGS were not in this file and are no longer counted as open.` : ""}
