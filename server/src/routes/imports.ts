@@ -9,8 +9,10 @@ import { badRequest, HttpError, notFound } from "../lib/errors.js";
 import { requirePermission } from "../middleware/auth.js";
 import {
   commitImport,
+  getImportJobProgress,
   getImportMatchingProgress,
   previewImport,
+  startDeferredImport,
   stopBackgroundMatching,
 } from "../services/ingest/importer.js";
 import { clearImportedData } from "../services/ingest/reset.js";
@@ -49,6 +51,69 @@ importsRouter.post(
     }
 
     const stream = req.query.stream === "1" || String(req.headers.accept || "").includes("application/x-ndjson");
+    const quarterId = String(req.body.quarterId || activeQuarterId() || "");
+    // Talent Pool (~10k+ rows) must not hold the browser stream open — Safari reports "Load failed".
+    if (stream && kind === "POOL") {
+      res.status(200);
+      res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+      res.setHeader("Cache-Control", "no-cache, no-transform");
+      res.setHeader("X-Accel-Buffering", "no");
+      res.flushHeaders?.();
+      const write = (obj: unknown) => {
+        if (res.writableEnded) return;
+        res.write(`${JSON.stringify(obj)}\n`);
+        const flushable = res as typeof res & { flush?: () => void };
+        flushable.flush?.();
+      };
+      try {
+        write({
+          type: "progress",
+          phase: "reading",
+          done: 0,
+          total: 0,
+          inserted: 0,
+          updated: 0,
+          failed: 0,
+          message: "Accepted — importing in the background…",
+        });
+        const started = await startDeferredImport({
+          kind,
+          buffer: req.file.buffer,
+          fileName: req.file.originalname,
+          sheetName: req.body.sheetName || undefined,
+          mapping,
+          replaceMode: req.body.replaceMode === "true",
+          actorId: req.user!.id,
+          quarterId,
+        });
+        await audit(req.user!.id, "import.commit", "ImportBatch", started.batchId, {
+          kind,
+          file: req.file.originalname,
+          deferred: true,
+        });
+        const batch = await prisma.importBatch.findUniqueOrThrow({ where: { id: started.batchId } });
+        write({
+          type: "done",
+          result: {
+            importDeferred: true,
+            matchingDeferred: true,
+            batch,
+            deactivated: 0,
+            closed: 0,
+            rematch: null,
+          },
+        });
+        res.end();
+      } catch (err) {
+        write({
+          type: "error",
+          error: err instanceof Error ? err.message : String(err),
+          code: (err as { code?: string })?.code,
+        });
+        res.end();
+      }
+      return;
+    }
     if (stream) {
       res.status(200);
       res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
@@ -70,7 +135,7 @@ importsRouter.post(
           mapping,
           replaceMode: req.body.replaceMode === "true",
           actorId: req.user!.id,
-          quarterId: String(req.body.quarterId || activeQuarterId() || ""),
+          quarterId,
           onProgress: (p) => write({ type: "progress", ...p }),
         });
         await audit(req.user!.id, "import.commit", "ImportBatch", result.batch.id, {
@@ -214,6 +279,17 @@ importsRouter.get(
   requirePermission("import:write", "requirement:read", "dashboard:read"),
   h(async (req, res) => {
     const progress = await getImportMatchingProgress(req.params.id);
+    if (!progress) throw notFound();
+    res.json(progress);
+  }),
+);
+
+/** Poll deferred Talent Pool import progress (Safari-safe; no long-lived stream). */
+importsRouter.get(
+  "/:id/job",
+  requirePermission("import:write"),
+  h(async (req, res) => {
+    const progress = await getImportJobProgress(req.params.id);
     if (!progress) throw notFound();
     res.json(progress);
   }),

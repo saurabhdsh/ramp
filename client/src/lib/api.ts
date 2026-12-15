@@ -65,16 +65,71 @@ export type ImportStreamProgress = {
   message: string;
 };
 
-/** POST /api/imports/commit with NDJSON progress lines. */
+type DeferredImportResult = {
+  importDeferred?: boolean;
+  matchingDeferred?: boolean;
+  batch: { id: string };
+};
+
+async function pollDeferredImport<T>(batchId: string, onProgress: (p: ImportStreamProgress) => void): Promise<T> {
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 1500));
+    const snap = await api<{
+      status: "running" | "done" | "failed";
+      phase?: ImportStreamProgress["phase"];
+      done?: number;
+      total?: number;
+      inserted?: number;
+      updated?: number;
+      failed?: number;
+      message?: string;
+      error?: string;
+      result?: T;
+    }>(`/api/imports/${batchId}/job`);
+    if (snap.status === "running") {
+      onProgress({
+        phase: snap.phase || "importing",
+        done: snap.done ?? 0,
+        total: snap.total ?? 0,
+        inserted: snap.inserted ?? 0,
+        updated: snap.updated ?? 0,
+        failed: snap.failed ?? 0,
+        message: snap.message || "Importing…",
+      });
+      continue;
+    }
+    if (snap.status === "failed") {
+      throw new ApiError(snap.error || snap.message || "Import failed", 500, "IMPORT_FAILED");
+    }
+    if (snap.result !== undefined) return snap.result;
+    throw new ApiError("Import finished without a result", 500);
+  }
+}
+
+/** POST /api/imports/commit with NDJSON progress lines. Talent Pool continues via /job poll. */
 export async function commitImportWithProgress<T>(
   body: FormData,
   onProgress: (p: ImportStreamProgress) => void,
 ): Promise<T> {
-  const res = await authedFetch("/api/imports/commit?stream=1", {
-    method: "POST",
-    body,
-    headers: { Accept: "application/x-ndjson" },
-  });
+  let res: Response;
+  try {
+    res = await authedFetch("/api/imports/commit?stream=1", {
+      method: "POST",
+      body,
+      headers: { Accept: "application/x-ndjson" },
+    });
+  } catch (err) {
+    const raw = err instanceof Error ? err.message : String(err);
+    // Safari: TypeError "Load failed"; Chromium: "Failed to fetch"
+    if (/load failed|failed to fetch|networkerror/i.test(raw)) {
+      throw new ApiError(
+        "Network dropped during import (common on Safari with large Talent Pool files). Pull the latest build — Talent Pool now imports in the background. Check Imports history before retrying.",
+        0,
+        "NETWORK",
+      );
+    }
+    throw err;
+  }
   if (!res.ok) {
     const errBody = await res.json().catch(() => ({}));
     throw new ApiError((errBody as { error?: string }).error || res.statusText, res.status, (errBody as { code?: string }).code);
@@ -128,13 +183,19 @@ export async function commitImportWithProgress<T>(
     }
   } catch {
     // Browser / proxy dropped the stream (common during long matching).
-    if (result !== undefined) return result;
+    if (result !== undefined) {
+      const deferred = result as DeferredImportResult;
+      if (deferred.importDeferred && deferred.batch?.id) {
+        return pollDeferredImport<T>(deferred.batch.id, onProgress);
+      }
+      return result;
+    }
     const hint =
       lastPhase === "matching"
         ? "Connection dropped while matching. The sheet was usually imported already — open Requirements to confirm, or re-import / rematch if coverage looks empty."
         : lastPhase === "intelligence" || lastPhase === "importing"
           ? "Connection dropped during import. Check Imports history — the batch may still have completed on the server."
-          : "Network error during import. Check Imports history and try again.";
+          : "Network error during import (Safari often shows this as “Load failed”). Check Imports history and try again after redeploying the background import fix.";
     throw new ApiError(hint, 0, "NETWORK");
   }
   if (buffer.trim()) handleLine(buffer);
@@ -149,6 +210,20 @@ export async function commitImportWithProgress<T>(
       );
     }
     throw new ApiError("Import finished without a result", 500);
+  }
+
+  const deferred = result as DeferredImportResult;
+  if (deferred.importDeferred && deferred.batch?.id) {
+    onProgress({
+      phase: "reading",
+      done: 0,
+      total: 0,
+      inserted: 0,
+      updated: 0,
+      failed: 0,
+      message: "Import running in the background…",
+    });
+    return pollDeferredImport<T>(deferred.batch.id, onProgress);
   }
   return result;
 }

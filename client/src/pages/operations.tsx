@@ -437,6 +437,7 @@ type ImportResult = {
   closed: number;
   rematch: { requirements: number; matches: number; ms: number } | null;
   matchingDeferred?: boolean;
+  importDeferred?: boolean;
 };
 type Batch = { id: string; kind: string; fileName: string; sheetName: string | null; status: string; totalRows: number; inserted: number; updated: number; failed: number; newSkills: number; createdAt: string; createdBy: { name: string } | null; quarter?: { label: string } | null };
 type QuarterBook = {
@@ -501,8 +502,11 @@ function ImportWizard({ kind, quarterId, quarterLabel, onDone }: { kind: "RGS" |
       if (r.matchingDeferred) rememberMatchingBatch(r.batch.id);
       onDone();
     },
-    onError: () => {
-      setProgress(null);
+    onError: (err) => {
+      // Keep the last progress line visible when the network drops mid-import.
+      if (!(err instanceof Error && /history|background|Load failed|Network/i.test(err.message))) {
+        setProgress(null);
+      }
     },
   });
   const pick = (f: File | undefined) => {

@@ -1,3 +1,6 @@
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { Prisma, type ImportKind, type SkillImportance } from "../../generated/prisma/client.js";
 import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../lib/logger.js";
@@ -418,15 +421,18 @@ async function commitProfileRow(
     importBatchId: batchId,
   };
   const existing = await prisma.profile.findUnique({ where: { quarterId_employeeId: { quarterId, employeeId } }, select: { id: true } });
-  await prisma.$transaction(async (tx) => {
-    const p = await tx.profile.upsert({ where: { quarterId_employeeId: { quarterId, employeeId } }, update: data, create: { employeeId, quarterId, ...data } });
-    await tx.profileSkill.deleteMany({ where: { profileId: p.id } });
-    if (skills.size) {
-      await tx.profileSkill.createMany({
-        data: [...skills.values()].map((s) => profileSkillRow(p.id, s, s.isPrimary)),
-      });
-    }
+  // Avoid interactive transactions per row — 14k people × pool checkout caused Safari "Load failed" / txn timeouts.
+  const p = await prisma.profile.upsert({
+    where: { quarterId_employeeId: { quarterId, employeeId } },
+    update: data,
+    create: { employeeId, quarterId, ...data },
   });
+  await prisma.profileSkill.deleteMany({ where: { profileId: p.id } });
+  if (skills.size) {
+    await prisma.profileSkill.createMany({
+      data: [...skills.values()].map((s) => profileSkillRow(p.id, s, s.isPrimary)),
+    });
+  }
   return existing ? "updated" : "inserted";
 }
 
@@ -452,6 +458,8 @@ export async function commitImport(opts: {
   replaceMode?: boolean;
   actorId?: string;
   quarterId?: string;
+  /** Resume a batch created by startDeferredImport (Talent Pool background path). */
+  existingBatchId?: string;
   onProgress?: (p: ImportProgress) => void | Promise<void>;
 }) {
   const report = async (p: ImportProgress) => {
@@ -463,8 +471,25 @@ export async function commitImport(opts: {
   };
 
   await report({ phase: "reading", done: 0, total: 0, inserted: 0, updated: 0, failed: 0, message: "Reading workbook…" });
+  const readingBeat = setInterval(() => {
+    void report({
+      phase: "reading",
+      done: 0,
+      total: 0,
+      inserted: 0,
+      updated: 0,
+      failed: 0,
+      message: "Reading workbook…",
+    });
+  }, 2000);
+  let gridFull: SheetGrid;
+  try {
+    const defs = defsFor(opts.kind);
+    gridFull = await readGrid(opts.buffer, opts.fileName, defs, opts.sheetName);
+  } finally {
+    clearInterval(readingBeat);
+  }
   const defs = defsFor(opts.kind);
-  const gridFull = await readGrid(opts.buffer, opts.fileName, defs, opts.sheetName);
   const auto = autoMap(gridFull.headers, defs);
   const validated = validateAuthoritativeColumns(opts.kind === "POOL" ? "POOL" : "RGS", gridFull.headers, {
     ...auto,
@@ -485,18 +510,28 @@ export async function commitImport(opts: {
   const quarterId = quarter.id;
   const total = grid.rows.length;
 
-  const batch = await prisma.importBatch.create({
-    data: {
-      quarterId,
-      kind: opts.kind,
-      fileName: opts.fileName,
-      sheetName: grid.sheetName,
-      status: "PROCESSING",
-      totalRows: total,
-      mapping: mapping as Prisma.InputJsonValue,
-      createdById: opts.actorId,
-    },
-  });
+  const batch = opts.existingBatchId
+    ? await prisma.importBatch.update({
+        where: { id: opts.existingBatchId },
+        data: {
+          sheetName: grid.sheetName,
+          status: "PROCESSING",
+          totalRows: total,
+          mapping: mapping as Prisma.InputJsonValue,
+        },
+      })
+    : await prisma.importBatch.create({
+        data: {
+          quarterId,
+          kind: opts.kind,
+          fileName: opts.fileName,
+          sheetName: grid.sheetName,
+          status: "PROCESSING",
+          totalRows: total,
+          mapping: mapping as Prisma.InputJsonValue,
+          createdById: opts.actorId,
+        },
+      });
 
   const ctx = newResolveContext();
   const errors: RowError[] = [];
@@ -851,6 +886,271 @@ export async function stopBackgroundMatching() {
   }
   logger.info("background matching stopped", { stopped, batchId });
   return { stopped, batchId };
+}
+
+export type ImportResultPayload = {
+  batch: Awaited<ReturnType<typeof commitImport>>["batch"];
+  deactivated: number;
+  closed: number;
+  rematch: { requirements: number; matches: number; ms: number } | null;
+  intelligence?: { total: number; processed: number; skipped: number; matchReady: number; needsReview: number } | null;
+  matchingDeferred?: boolean;
+  importDeferred?: boolean;
+};
+
+export type ImportJobSnapshot = ImportProgress & {
+  status: "running" | "done" | "failed";
+  batchId: string;
+  error?: string;
+  result?: ImportResultPayload;
+};
+
+const importJobs = new Map<string, ImportJobSnapshot>();
+
+async function patchBatchImportProgress(batchId: string, patch: Record<string, unknown>) {
+  const prev = await prisma.importBatch.findUnique({
+    where: { id: batchId },
+    select: { intelligenceSummary: true },
+  });
+  const summary =
+    prev?.intelligenceSummary && typeof prev.intelligenceSummary === "object"
+      ? { ...(prev.intelligenceSummary as Record<string, unknown>) }
+      : {};
+  await prisma.importBatch.update({
+    where: { id: batchId },
+    data: { intelligenceSummary: { ...summary, ...patch } as Prisma.InputJsonValue },
+  });
+}
+
+/**
+ * Talent Pool imports of ~10k+ rows hold the HTTP stream open longer than Safari / Azure idle
+ * limits allow ("Load failed"). Accept the file, return immediately, finish in the background.
+ */
+export async function startDeferredImport(opts: {
+  kind: ImportKind;
+  buffer: Buffer;
+  fileName: string;
+  sheetName?: string;
+  mapping?: Mapping;
+  replaceMode?: boolean;
+  actorId?: string;
+  quarterId?: string;
+}): Promise<{ batchId: string; fileName: string }> {
+  const { requireQuarter, resolveQuarter } = await import("../quarters/service.js");
+  const { activeQuarterId } = await import("../quarters/context.js");
+  const quarter = opts.quarterId ? await requireQuarter(opts.quarterId) : await resolveQuarter(activeQuarterId());
+  const quarterId = quarter.id;
+
+  const batch = await prisma.importBatch.create({
+    data: {
+      quarterId,
+      kind: opts.kind,
+      fileName: opts.fileName,
+      status: "PROCESSING",
+      totalRows: 0,
+      mapping: (opts.mapping ?? {}) as Prisma.InputJsonValue,
+      createdById: opts.actorId,
+      intelligenceSummary: {
+        importStatus: "running",
+        importPhase: "reading",
+        importMessage: "Accepted — importing in the background…",
+        importDone: 0,
+        importTotal: 0,
+      } as Prisma.InputJsonValue,
+    },
+  });
+
+  const ext = path.extname(opts.fileName || "") || ".xlsx";
+  const tmpPath = path.join(os.tmpdir(), `ramp-import-${batch.id}${ext}`);
+  await fs.writeFile(tmpPath, opts.buffer);
+
+  const snap: ImportJobSnapshot = {
+    batchId: batch.id,
+    status: "running",
+    phase: "reading",
+    done: 0,
+    total: 0,
+    inserted: 0,
+    updated: 0,
+    failed: 0,
+    message: "Accepted — importing in the background…",
+  };
+  importJobs.set(batch.id, snap);
+
+  void (async () => {
+    let lastPersist = 0;
+    try {
+      const buffer = await fs.readFile(tmpPath);
+      const result = await commitImport({
+        kind: opts.kind,
+        buffer,
+        fileName: opts.fileName,
+        sheetName: opts.sheetName,
+        mapping: opts.mapping,
+        replaceMode: opts.replaceMode,
+        actorId: opts.actorId,
+        quarterId,
+        existingBatchId: batch.id,
+        onProgress: async (p) => {
+          const next: ImportJobSnapshot = { ...snap, ...p, status: "running", batchId: batch.id };
+          importJobs.set(batch.id, next);
+          const step = p.total > 5000 ? 100 : p.total > 1000 ? 40 : 20;
+          if (p.phase !== "importing" || p.done === p.total || p.done - lastPersist >= step || p.done <= 1) {
+            lastPersist = p.done;
+            await patchBatchImportProgress(batch.id, {
+              importStatus: "running",
+              importPhase: p.phase,
+              importMessage: p.message,
+              importDone: p.done,
+              importTotal: p.total,
+              importInserted: p.inserted,
+              importUpdated: p.updated,
+              importFailed: p.failed,
+            }).catch(() => undefined);
+          }
+        },
+      });
+      const doneSnap: ImportJobSnapshot = {
+        batchId: batch.id,
+        status: "done",
+        phase: "done",
+        done: result.batch.totalRows,
+        total: result.batch.totalRows,
+        inserted: result.batch.inserted,
+        updated: result.batch.updated,
+        failed: result.batch.failed,
+        message: result.matchingDeferred
+          ? "Import complete — matching continues in the background"
+          : "Import complete",
+        result: { ...result, importDeferred: false },
+      };
+      importJobs.set(batch.id, doneSnap);
+      await patchBatchImportProgress(batch.id, {
+        importStatus: "done",
+        importPhase: "done",
+        importMessage: doneSnap.message,
+        importDone: doneSnap.done,
+        importTotal: doneSnap.total,
+        importFinishedAt: new Date().toISOString(),
+      }).catch(() => undefined);
+      logger.info("deferred import complete", {
+        batchId: batch.id,
+        inserted: result.batch.inserted,
+        updated: result.batch.updated,
+        failed: result.batch.failed,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      logger.error("deferred import failed", { batchId: batch.id, err: message });
+      importJobs.set(batch.id, {
+        batchId: batch.id,
+        status: "failed",
+        phase: "done",
+        done: 0,
+        total: 0,
+        inserted: 0,
+        updated: 0,
+        failed: 0,
+        message,
+        error: message,
+      });
+      await prisma.importBatch
+        .update({
+          where: { id: batch.id },
+          data: {
+            status: "FAILED",
+            finishedAt: new Date(),
+            errors: [{ row: 0, message }] as unknown as Prisma.InputJsonValue,
+          },
+        })
+        .catch(() => undefined);
+      await patchBatchImportProgress(batch.id, {
+        importStatus: "failed",
+        importError: message,
+        importFinishedAt: new Date().toISOString(),
+      }).catch(() => undefined);
+    } finally {
+      await fs.unlink(tmpPath).catch(() => undefined);
+    }
+  })();
+
+  return { batchId: batch.id, fileName: opts.fileName };
+}
+
+/** Live Talent Pool / deferred import progress (memory first, then batch row). */
+export async function getImportJobProgress(batchId: string): Promise<ImportJobSnapshot | null> {
+  const live = importJobs.get(batchId);
+  if (live) return live;
+
+  const batch = await prisma.importBatch.findUnique({
+    where: { id: batchId },
+    select: {
+      id: true,
+      status: true,
+      totalRows: true,
+      inserted: true,
+      updated: true,
+      failed: true,
+      intelligenceSummary: true,
+      finishedAt: true,
+    },
+  });
+  if (!batch) return null;
+  const s = (batch.intelligenceSummary ?? {}) as Record<string, unknown>;
+  const importStatus = typeof s.importStatus === "string" ? s.importStatus : null;
+  if (importStatus === "running" || batch.status === "PROCESSING") {
+    return {
+      batchId: batch.id,
+      status: "running",
+      phase: (typeof s.importPhase === "string" ? s.importPhase : "importing") as ImportProgressPhase,
+      done: Number(s.importDone ?? batch.inserted + batch.updated),
+      total: Number(s.importTotal ?? batch.totalRows),
+      inserted: Number(s.importInserted ?? batch.inserted),
+      updated: Number(s.importUpdated ?? batch.updated),
+      failed: Number(s.importFailed ?? batch.failed),
+      message: typeof s.importMessage === "string" ? s.importMessage : "Importing…",
+    };
+  }
+  if (importStatus === "failed" || batch.status === "FAILED") {
+    return {
+      batchId: batch.id,
+      status: "failed",
+      phase: "done",
+      done: batch.inserted + batch.updated,
+      total: batch.totalRows,
+      inserted: batch.inserted,
+      updated: batch.updated,
+      failed: batch.failed,
+      message: typeof s.importError === "string" ? s.importError : "Import failed",
+      error: typeof s.importError === "string" ? s.importError : "Import failed",
+    };
+  }
+  if (importStatus === "done" || batch.status === "COMPLETED" || batch.status === "COMPLETED_WITH_ERRORS") {
+    const full = await prisma.importBatch.findUnique({ where: { id: batchId } });
+    if (!full) return null;
+    return {
+      batchId: full.id,
+      status: "done",
+      phase: "done",
+      done: full.totalRows,
+      total: full.totalRows,
+      inserted: full.inserted,
+      updated: full.updated,
+      failed: full.failed,
+      message: typeof s.importMessage === "string" ? s.importMessage : "Import complete",
+      result: {
+        batch: full,
+        deactivated: 0,
+        closed: 0,
+        rematch: null,
+        matchingDeferred:
+          typeof s.matchingStatus === "string" &&
+          (s.matchingStatus === "running" || s.matchingStatus === "queued" || s.matchingStatus === "done"),
+        importDeferred: false,
+      },
+    };
+  }
+  return null;
 }
 
 /** Public progress snapshot for the Imports UI (Matched X of Y RGS). */
