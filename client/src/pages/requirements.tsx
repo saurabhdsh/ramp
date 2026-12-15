@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, Download, RefreshCw, SlidersHorizontal, Sparkles } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, Loader2, RefreshCw, Search, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import { api, downloadFile, qs } from "../lib/api";
 import type { MatchItem, Stage, Tier } from "../lib/types";
 import { useAuth } from "../stores/auth";
@@ -66,10 +66,17 @@ export function RequirementsPage() {
     if (k !== "page") next.delete("page");
     setParams(next, { replace: true });
   };
+  const activeQ = params.get("q") ?? "";
   const list = useQuery({
-    queryKey: ["requirements", status, requirementStatus, priority, coverage, page, params.get("q")],
-    queryFn: () => api<{ total: number; page: number; pageSize: number; items: RgsRow[] }>(`/api/requirements?${qs({ status, requirementStatus, priority, coverage, page, q: params.get("q") ?? "" })}`),
+    queryKey: ["requirements", status, requirementStatus, priority, coverage, page, activeQ],
+    queryFn: () => api<{ total: number; page: number; pageSize: number; items: RgsRow[] }>(`/api/requirements?${qs({ status, requirementStatus, priority, coverage, page, q: activeQ })}`),
   });
+  const searching = list.isFetching;
+  const runSearch = () => set("q", q.trim());
+  const clearSearch = () => {
+    setQ("");
+    set("q", "");
+  };
 
   return (
     <div className="space-y-6">
@@ -98,11 +105,45 @@ export function RequirementsPage() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            set("q", q);
+            runSearch();
           }}
-          className="w-[28rem]"
+          className="flex min-w-[20rem] max-w-full flex-1 items-center gap-2 sm:max-w-[36rem]"
         >
-          <input className={inputClass} placeholder="RGS ID, account, or skills (Python, Dynatrace)" value={q} onChange={(e) => setQ(e.target.value)} />
+          <div className="relative min-w-0 flex-1">
+            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ink-faint)]" aria-hidden />
+            <input
+              className={inputClass + " pl-9 pr-9"}
+              placeholder="RGS ID, account, or skills (Python, Dynatrace)"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              aria-busy={searching}
+              disabled={searching && list.isPending}
+            />
+            {(q || activeQ) && !searching ? (
+              <button
+                type="button"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--ink-faint)] hover:text-[var(--ink)]"
+                onClick={clearSearch}
+                aria-label="Clear search"
+              >
+                <X size={14} />
+              </button>
+            ) : null}
+            {searching ? (
+              <Loader2 size={15} className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-[var(--accent)]" aria-hidden />
+            ) : null}
+          </div>
+          <Button type="submit" disabled={searching}>
+            {searching ? (
+              <>
+                <Loader2 size={14} className="animate-spin" /> {activeQ || q.trim() ? "Searching…" : "Updating…"}
+              </>
+            ) : (
+              <>
+                <Search size={14} /> Search
+              </>
+            )}
+          </Button>
         </form>
         <select
           className={selectClass + " w-64"}
@@ -147,14 +188,46 @@ export function RequirementsPage() {
         </select>
       </div>
 
+      {searching && list.data ? (
+        <div
+          className="flex items-center gap-2 rounded-xl border border-[var(--accent)]/25 bg-[var(--accent)]/8 px-3 py-2 text-[13px] text-[var(--ink)]"
+          role="status"
+          aria-live="polite"
+        >
+          <Loader2 size={15} className="shrink-0 animate-spin text-[var(--accent)]" />
+          <span>
+            {activeQ ? (
+              <>
+                Searching for <span className="font-medium">“{activeQ}”</span>…
+              </>
+            ) : (
+              <>Updating results…</>
+            )}
+          </span>
+        </div>
+      ) : null}
+
       {list.isPending && !list.data ? (
-        <PageLoading label="Loading requirements…" />
+        <PageLoading label={activeQ ? `Searching for “${activeQ}”…` : "Loading requirements…"} />
       ) : list.error && !list.data ? (
         <ErrorState error={list.error} />
       ) : !list.data!.items.length ? (
-        <EmptyState title="No RGS here" body="Import an RGS sheet, or loosen the filters." action={<Link to="/imports"><Button>Import</Button></Link>} />
+        <EmptyState
+          title={activeQ ? "No RGS matched that search" : "No RGS here"}
+          body={activeQ ? "Try another RGS ID, account, or skill, or clear the search." : "Import an RGS sheet, or loosen the filters."}
+          action={
+            activeQ ? (
+              <Button variant="soft" onClick={clearSearch}>Clear search</Button>
+            ) : (
+              <Link to="/imports"><Button>Import</Button></Link>
+            )
+          }
+        />
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-white">
+        <div className={`relative overflow-hidden rounded-2xl border border-[var(--line)] bg-white ${searching ? "opacity-70" : ""}`}>
+          {searching ? (
+            <div className="pointer-events-none absolute inset-0 z-10 bg-white/40" aria-hidden />
+          ) : null}
           <table className="w-full">
             <thead className="border-b border-[var(--line)] bg-[var(--bg-raised)]">
               <tr>
@@ -176,25 +249,29 @@ export function RequirementsPage() {
                 // Column C "Core Java E2" → Primary = Core Java, Extracted Proficiency = E2
                 const primarySkills = r.primary?.length ? r.primary : r.mandatory.slice(0, 1);
                 const secondarySkills = r.secondary?.length ? r.secondary : r.desired;
-                const proficiencyChips =
+                const proficiencyRows =
                   r.extractedProficiency?.length
                     ? r.extractedProficiency
                     : [...primarySkills, ...(r.microskills ?? []), ...secondarySkills].filter((s) => s.proficiency);
-                const nameCell = (skills: SkillChipRow[], kind: "mandatory" | "desired", empty: string) => (
+                const skillText = (skills: SkillChipRow[], format: (s: SkillChipRow) => string) => {
+                  const text = skills.map(format).filter(Boolean).join(", ");
+                  return text || null;
+                };
+                const primaryText = skillText(primarySkills, (s) => s.name);
+                const secondaryText = skillText(secondarySkills, (s) => s.name);
+                const proficiencyText = skillText(proficiencyRows, (s) =>
+                  proficiencyRows.length === 1
+                    ? (s.proficiency ?? s.label ?? "")
+                    : `${s.name} ${s.proficiency ?? ""}`.trim(),
+                );
+                const textCell = (text: string | null, title?: string) => (
                   <td className={td}>
-                    {skills.length ? (
-                      <div className="flex max-w-[220px] flex-wrap gap-1">
-                        {skills.map((s) => (
-                          <SkillChip
-                            key={`${kind}-${s.name}`}
-                            name={s.name}
-                            kind={s.matched ? "matched" : kind}
-                            title={s.proficiency ? `${s.name} · required ${s.proficiency}` : s.matched ? "Matched" : undefined}
-                          />
-                        ))}
+                    {text ? (
+                      <div className="max-w-[160px] text-[12px] leading-snug text-[var(--ink)]" title={title ?? text}>
+                        {text}
                       </div>
                     ) : (
-                      <span className="text-[12px] text-[var(--ink-faint)]">{empty}</span>
+                      <span className="text-[12px] text-[var(--ink-faint)]">—</span>
                     )}
                   </td>
                 );
@@ -212,29 +289,12 @@ export function RequirementsPage() {
                   <td className={td}>
                     <div className="max-w-[200px] font-medium">{r.title}</div>
                   </td>
-                  {nameCell(primarySkills, "mandatory", "—")}
-                  {nameCell(secondarySkills, "desired", "—")}
-                  <td className={td}>
-                    {proficiencyChips.length ? (
-                      <div className="flex max-w-[200px] flex-wrap gap-1">
-                        {proficiencyChips.map((s) => (
-                          <SkillChip
-                            key={`prof-${s.name}-${s.proficiency}`}
-                            // One skill → show band only (E2); several → "Core Java E2" so bands stay tied to skills
-                            name={
-                              proficiencyChips.length === 1
-                                ? (s.proficiency ?? s.label ?? "—")
-                                : `${s.name} ${s.proficiency ?? ""}`.trim()
-                            }
-                            kind={s.matched ? "matched" : "mandatory"}
-                            title={`${s.name} · ${s.proficiency ?? "proficiency"} (from sheet cell)`}
-                          />
-                        ))}
-                      </div>
-                    ) : (
-                      <span className="text-[12px] text-[var(--ink-faint)]">—</span>
-                    )}
-                  </td>
+                  {textCell(primaryText)}
+                  {textCell(secondaryText)}
+                  {textCell(
+                    proficiencyText,
+                    proficiencyRows.map((s) => `${s.name} ${s.proficiency ?? ""}`.trim()).join(", "),
+                  )}
                   <td className={td}>
                     <div>
                       <LocationPlaces location={r.location} />
