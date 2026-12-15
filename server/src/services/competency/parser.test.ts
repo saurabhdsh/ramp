@@ -144,6 +144,22 @@ describe("Talent Pool AA/AB extraction examples", () => {
   });
 });
 
+describe("Open RGS soft proficiency labels", () => {
+  it("splits Skill - Expert / Proficient without leaving the word on the name", () => {
+    expect(parseOpenRgsCompetency("Python - Expert")).toMatchObject({
+      normalizedName: "Python",
+      proficiencyCode: "E5",
+      minimumProficiencyLevel: 5,
+    });
+    expect(parseOpenRgsCompetency("Angular - Proficient")).toMatchObject({
+      normalizedName: "Angular",
+      proficiencyCode: "E3",
+      minimumProficiencyLevel: 3,
+    });
+    expect(parseOpenRgsCompetency("C# - Expert")?.normalizedName).toBe("C#");
+  });
+});
+
 describe("Open RGS Column C and BA", () => {
   const cases: [string, string, string][] = [
     ["Digital : Databricks E2", "Databricks", "E2"],

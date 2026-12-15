@@ -23,6 +23,10 @@ export function parseCompetencyExperience(raw: string | null | undefined): Parse
   if (range) {
     const a = Number(range[1]);
     const b = Number(range[2]);
+    // "4 to 4 Years" is an exact point written as a degenerate range
+    if (a === b) {
+      return { rawValue: s, minimumYears: a, maximumYears: a, operator: "EXACT" };
+    }
     return {
       rawValue: s,
       minimumYears: Math.min(a, b),

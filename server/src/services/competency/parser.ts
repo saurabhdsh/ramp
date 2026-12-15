@@ -14,8 +14,35 @@ import type {
   RequiredTotalExperience,
 } from "./types.js";
 
+/** Soft proficiency words used on some Open RGS extracts ("Python - Expert"). */
+const SOFT_PROF: Record<string, { framework: "E"; level: number; code: string }> = {
+  beginner: { framework: "E", level: 1, code: "E1" },
+  basic: { framework: "E", level: 1, code: "E1" },
+  novice: { framework: "E", level: 1, code: "E1" },
+  elementary: { framework: "E", level: 1, code: "E1" },
+  intermediate: { framework: "E", level: 3, code: "E3" },
+  working: { framework: "E", level: 3, code: "E3" },
+  proficient: { framework: "E", level: 3, code: "E3" },
+  good: { framework: "E", level: 3, code: "E3" },
+  advanced: { framework: "E", level: 4, code: "E4" },
+  strong: { framework: "E", level: 4, code: "E4" },
+  expert: { framework: "E", level: 5, code: "E5" },
+  excellent: { framework: "E", level: 5, code: "E5" },
+  master: { framework: "E", level: 5, code: "E5" },
+  sme: { framework: "E", level: 5, code: "E5" },
+};
+
 function emptyExperience() {
   return parseCompetencyExperience(null);
+}
+
+function stripSoftProficiency(name: string): { name: string; soft: (typeof SOFT_PROF)[string] | null } {
+  const m = /\s*(?:-|–|:)\s*([A-Za-z][A-Za-z ]{2,20})\s*$/.exec(name);
+  if (!m) return { name, soft: null };
+  const key = m[1].toLowerCase().trim();
+  const soft = SOFT_PROF[key] ?? null;
+  if (!soft) return { name, soft: null };
+  return { name: name.slice(0, m.index).trim(), soft };
 }
 
 /** Split a Talent Pool competency cell into raw pieces without breaking protected names. */
@@ -93,7 +120,7 @@ export function parseCompetencyToken(
   }
 
   const fromAnnotation = parseProficiencyToken(annotation);
-  const proficiency = fromAnnotation.code ? fromAnnotation : trailingProf;
+  let proficiency = fromAnnotation.code ? fromAnnotation : trailingProf;
 
   let experience = emptyExperience();
   if (annotation) {
@@ -106,8 +133,24 @@ export function parseCompetencyToken(
     experience = parseCompetencyExperience(expPart || null);
   }
 
+  // Open RGS style: "Python - Expert" / "Angular - Proficient" (no E/L code)
+  let softApplied = false;
+  if (!proficiency.code) {
+    const stripped = stripSoftProficiency(working);
+    if (stripped.soft) {
+      working = stripped.name;
+      proficiency = {
+        framework: stripped.soft.framework,
+        level: stripped.soft.level,
+        code: stripped.soft.code,
+      };
+      softApplied = true;
+    }
+  }
+
   const originalName = working.trim() || raw;
   const normalizedName = normalizeCompetencyName(originalName);
+  void softApplied;
 
   if (!normalizedName) parseStatus = "MALFORMED";
   else if (!proficiency.code && experience.operator === "UNKNOWN") parseStatus = annotation || trail ? "PARTIAL" : "PARTIAL";
