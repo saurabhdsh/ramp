@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 
 export const MATCHING_BATCH_KEY = "ramp_matching_batch";
@@ -134,7 +134,32 @@ export function MatchingProgressCard({
       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/80">
         <div className="h-full rounded-full bg-[#0071e3] transition-[width] duration-500 ease-out" style={{ width: `${pct}%` }} />
       </div>
+      <StopMatchingButton className="mt-3" />
     </div>
+  );
+}
+
+function StopMatchingButton({ className = "" }: { className?: string }) {
+  const qc = useQueryClient();
+  const stop = useMutation({
+    mutationFn: () => api<{ ok: boolean }>("/api/imports/matching/stop", { method: "POST" }),
+    onSuccess: () => {
+      clearRememberedMatchingBatch();
+      void qc.invalidateQueries({ queryKey: ["import-matching"] });
+    },
+  });
+  return (
+    <button
+      type="button"
+      className={`rounded-lg border border-[#0058ae]/30 bg-white px-2.5 py-1 text-[12px] font-medium text-[#0058ae] hover:bg-[#e8f1fb] disabled:opacity-50 ${className}`}
+      disabled={stop.isPending}
+      onClick={() => {
+        if (!confirm("Stop background matching now? Exact / Strong / Partial counts may be incomplete until you rematch again.")) return;
+        stop.mutate();
+      }}
+    >
+      {stop.isPending ? "Stopping…" : "Stop matching"}
+    </button>
   );
 }
 
@@ -166,6 +191,7 @@ export function MatchingProgressHeaderStrip() {
         <div className="h-1.5 min-w-[120px] flex-1 overflow-hidden rounded-full bg-white/80 sm:max-w-[240px]">
           <div className="h-full rounded-full bg-[#0071e3] transition-[width] duration-500" style={{ width: `${pct}%` }} />
         </div>
+        <StopMatchingButton />
         <Link to="/imports" className="font-medium underline-offset-2 hover:underline">
           View on Imports
         </Link>

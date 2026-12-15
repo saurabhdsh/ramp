@@ -1,6 +1,6 @@
 import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../lib/logger.js";
-import { invalidatePool } from "../matching/service.js";
+import { cancelRematch, invalidatePool } from "../matching/service.js";
 import { invalidateSkillIndex } from "../skills/index.js";
 import { markDataCleared } from "../settings/index.js";
 
@@ -12,6 +12,9 @@ import { markDataCleared } from "../settings/index.js";
  * interactive-transaction timeout (which surfaced as HTTP 500).
  */
 export async function clearImportedData() {
+  // Stop any in-flight background rematch before wiping rows it is writing.
+  cancelRematch();
+
   const [requirements, profiles, imports] = await Promise.all([
     prisma.requirement.count(),
     prisma.profile.count(),

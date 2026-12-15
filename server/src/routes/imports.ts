@@ -7,7 +7,12 @@ import { prisma } from "../lib/prisma.js";
 import { audit } from "../lib/audit.js";
 import { badRequest, HttpError, notFound } from "../lib/errors.js";
 import { requirePermission } from "../middleware/auth.js";
-import { commitImport, getImportMatchingProgress, previewImport } from "../services/ingest/importer.js";
+import {
+  commitImport,
+  getImportMatchingProgress,
+  previewImport,
+  stopBackgroundMatching,
+} from "../services/ingest/importer.js";
 import { clearImportedData } from "../services/ingest/reset.js";
 import { templateWorkbook } from "../services/export/excel.js";
 import { activeQuarterId } from "../services/quarters/context.js";
@@ -119,6 +124,17 @@ importsRouter.get(
       select: { id: true, kind: true, fileName: true, sheetName: true, status: true, totalRows: true, inserted: true, updated: true, failed: true, newSkills: true, createdAt: true, finishedAt: true, createdBy: { select: { name: true } }, quarter: { select: { label: true } } },
     });
     res.json(rows);
+  }),
+);
+
+/** Stop background rematch started after Talent Pool / large imports. */
+importsRouter.post(
+  "/matching/stop",
+  requirePermission("import:write", "settings:write"),
+  h(async (req, res) => {
+    const result = await stopBackgroundMatching();
+    await audit(req.user!.id, "import.matching_stop", "ImportBatch", result.batchId, result);
+    res.json({ ok: true, ...result });
   }),
 );
 

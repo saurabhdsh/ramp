@@ -182,14 +182,35 @@ export async function liveMatch(requirementId: string, overrides: Partial<MatchC
 }
 
 /** Recompute and persist the top-N for active requirements. Called after every import. */
+/** Bumped by cancelRematch() so long-running rematch loops exit promptly. */
+let rematchGeneration = 0;
+
+export class RematchCancelledError extends Error {
+  constructor() {
+    super("Rematch cancelled");
+    this.name = "RematchCancelledError";
+  }
+}
+
+/** Stop any in-flight rematch (background import matching or manual rematch). */
+export function cancelRematch() {
+  rematchGeneration += 1;
+}
+
+export function isRematchCancelled(generation: number) {
+  return generation !== rematchGeneration;
+}
+
 export async function rematch(
   requirementIds?: string[],
   quarterId = activeQuarterId(),
   onProgress?: (p: { done: number; total: number }) => void | Promise<void>,
 ) {
+  const generation = rematchGeneration;
   const t0 = Date.now();
   const cfg = await getMatchConfig();
   const [pool, index] = await Promise.all([loadPool(true, quarterId), getSkillIndex(true)]);
+  if (isRematchCancelled(generation)) throw new RematchCancelledError();
   const reqs = await prisma.requirement.findMany({
     where: {
       ...(requirementIds?.length ? { id: { in: requirementIds } } : { status: { in: [...ACTIVE_RGS_STATUSES] } }),
@@ -203,6 +224,7 @@ export async function rematch(
   // proxies do not idle-timeout the NDJSON connection mid-match.
   const progressEvery = onProgress ? 1 : total > 200 ? 10 : total > 50 ? 5 : 1;
   for (let i = 0; i < reqs.length; i++) {
+    if (isRematchCancelled(generation)) throw new RematchCancelledError();
     const r = reqs[i];
     const country = countryForStaffing(r.workMode, r.location, r.country);
     if (country && country !== r.country) {

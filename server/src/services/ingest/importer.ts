@@ -5,7 +5,12 @@ import { badRequest } from "../../lib/errors.js";
 import { splitRequiredOptional } from "../skills/normalizer.js";
 import { getSkillIndex, invalidateSkillIndex, newResolveContext, resolveTokens, type ResolveContext, type ResolvedSkill } from "../skills/index.js";
 import { countryForStaffing } from "../matching/engine.js";
-import { invalidatePool, rematch } from "../matching/service.js";
+import {
+  cancelRematch,
+  invalidatePool,
+  RematchCancelledError,
+  rematch,
+} from "../matching/service.js";
 import { aiExtractRequirementSkills } from "../ai/assist.js";
 import {
   COMPETENCY_NORMALIZATION_VERSION,
@@ -789,6 +794,7 @@ export async function commitImport(opts: {
 
 /** One rematch at a time — overlapping pool uploads should queue, not thrash the DB. */
 let rematchChain: Promise<void> = Promise.resolve();
+let activeMatchingBatchId: string | null = null;
 
 async function patchBatchMatching(
   batchId: string,
@@ -806,6 +812,43 @@ async function patchBatchMatching(
     where: { id: batchId },
     data: { intelligenceSummary: { ...summary, ...patch } as Prisma.InputJsonValue },
   });
+}
+
+/** Cancel in-flight background rematch and mark any running import jobs as cancelled. */
+export async function stopBackgroundMatching() {
+  const batchId = activeMatchingBatchId;
+  cancelRematch();
+  // Drop queued work after the current cancelled rematch settles
+  rematchChain = rematchChain.catch(() => undefined).then(() => undefined);
+  activeMatchingBatchId = null;
+
+  const recent = await prisma.importBatch.findMany({
+    orderBy: { createdAt: "desc" },
+    take: 20,
+    select: { id: true, intelligenceSummary: true },
+  });
+  let stopped = 0;
+  for (const row of recent) {
+    const s = row.intelligenceSummary;
+    if (!s || typeof s !== "object") continue;
+    const status = (s as { matchingStatus?: string }).matchingStatus;
+    if (status !== "running" && status !== "queued") continue;
+    await patchBatchMatching(row.id, {
+      matchingStatus: "failed",
+      matchingError: "Stopped by user",
+      matchingFinishedAt: new Date().toISOString(),
+    }).catch(() => undefined);
+    stopped += 1;
+  }
+  if (batchId) {
+    await patchBatchMatching(batchId, {
+      matchingStatus: "failed",
+      matchingError: "Stopped by user",
+      matchingFinishedAt: new Date().toISOString(),
+    }).catch(() => undefined);
+  }
+  logger.info("background matching stopped", { stopped, batchId });
+  return { stopped, batchId };
 }
 
 /** Public progress snapshot for the Imports UI (Matched X of Y RGS). */
@@ -841,6 +884,7 @@ function scheduleBackgroundRematch(
 ) {
   rematchChain = rematchChain
     .then(async () => {
+      activeMatchingBatchId = batchId;
       logger.info("background rematch starting", { quarterId, batchId, poolCount, openRgsCount });
       const t0 = Date.now();
       let lastPersist = 0;
@@ -874,12 +918,23 @@ function scheduleBackgroundRematch(
         });
         logger.info("background rematch complete", { quarterId, batchId, ...rm, wallMs: Date.now() - t0 });
       } catch (err) {
-        logger.error("background rematch failed", { quarterId, batchId, err: String(err) });
-        await patchBatchMatching(batchId, {
-          matchingStatus: "failed",
-          matchingError: err instanceof Error ? err.message : String(err),
-          matchingFinishedAt: new Date().toISOString(),
-        }).catch(() => undefined);
+        if (err instanceof RematchCancelledError) {
+          logger.info("background rematch cancelled", { quarterId, batchId });
+          await patchBatchMatching(batchId, {
+            matchingStatus: "failed",
+            matchingError: "Stopped by user",
+            matchingFinishedAt: new Date().toISOString(),
+          }).catch(() => undefined);
+        } else {
+          logger.error("background rematch failed", { quarterId, batchId, err: String(err) });
+          await patchBatchMatching(batchId, {
+            matchingStatus: "failed",
+            matchingError: err instanceof Error ? err.message : String(err),
+            matchingFinishedAt: new Date().toISOString(),
+          }).catch(() => undefined);
+        }
+      } finally {
+        if (activeMatchingBatchId === batchId) activeMatchingBatchId = null;
       }
     })
     .catch((err) => {
