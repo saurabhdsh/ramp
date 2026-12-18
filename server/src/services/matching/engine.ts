@@ -170,7 +170,7 @@ function proficiencyFactor(p: number | null | undefined, min: number | null) {
 }
 
 /** "Veeva CRM E2" is Veeva CRM at band 2. The band may live on the skill name or on the stored proficiency. */
-function skillBand(name: string): { base: string; level: number | null } {
+export function skillBand(name: string): { base: string; level: number | null } {
   const key = name.toLowerCase().replace(/[^a-z0-9+.]+/g, " ").replace(/\s+/g, " ").trim();
   const band = /\be\s*([0-5])\b/.exec(key);
   const base = key.replace(/\be\s*[0-5]\b/g, " ").replace(/\s+/g, " ").trim();
@@ -312,13 +312,18 @@ export function scoreGrade(profileGrade: string | null, reqGrade: string | null,
   return { score, detail: `Grade ${pg} is ${abs} band${abs > 1 ? "s" : ""} ${d > 0 ? "above" : "below"} ${reqGrade}`, bands: abs };
 }
 
+const cityPatterns = Object.entries(CITY_ALIASES).map(([alias, city]) => ({
+  pattern: new RegExp(`(^|[^a-z])${alias.replace(/ /g, "\\s+")}([^a-z]|$)`),
+  city,
+}));
+
 export function normaliseCities(text: string | null): { cities: string[]; any: boolean; countries: string[] } {
   if (!text) return { cities: [], any: true, countries: [] };
   const s = ` ${text.toLowerCase()} `;
   const any = /\b(any|anywhere|remote|pan india|all locations|flexible|wfh|work from home)\b/.test(s);
   const cities: string[] = [];
-  for (const [alias, city] of Object.entries(CITY_ALIASES)) {
-    if (new RegExp(`(^|[^a-z])${alias.replace(/ /g, "\\s+")}([^a-z]|$)`).test(s) && !cities.includes(city)) cities.push(city);
+  for (const { pattern, city } of cityPatterns) {
+    if (pattern.test(s) && !cities.includes(city)) cities.push(city);
   }
   const countries = [...new Set(cities.map((c) => CITY_COUNTRY[c]).filter(Boolean))];
   // A named city already fixes the country. "Chennai, United States" is an offshore
@@ -403,7 +408,32 @@ export function scoreAvailability(
 
 // ── Orchestration ───────────────────────────────────────────────────────────
 
-export function matchProfile(req: RequirementInput, p: ProfileInput, index: SkillIndex, cfg: MatchConfig, now = new Date()): MatchOutcome | null {
+export function effectiveSkills(req: RequirementInput) {
+  const mandatory = req.skills.filter((s) => s.importance === "MANDATORY");
+  const desired = req.skills.filter((s) => s.importance === "DESIRED");
+  return mandatory.length ? { mandatory, desired } : { mandatory: desired, desired: [] };
+}
+
+/** Optional per-RGS lookup tables. Both paths use the same scoring and tier rules. */
+export type PreparedScoring = ReturnType<typeof effectiveSkills> & {
+  skill: (s: RequirementInput["skills"][number], p: ProfileInput) => ReturnType<typeof scoreSkill>;
+  location: (p: ProfileInput) => ReturnType<typeof scoreLocation>;
+};
+
+export function matchProfile(
+  req: RequirementInput, p: ProfileInput, index: SkillIndex, cfg: MatchConfig, now = new Date(),
+): MatchOutcome | null {
+  return scoreProfile(req, p, index, cfg, now)?.explain() ?? null;
+}
+
+export type ScoredProfile = Pick<MatchOutcome, "profileId" | "score" | "tier" | "mandatoryCoverage" | "skills"> & {
+  explain: () => MatchOutcome;
+};
+
+export function scoreProfile(
+  req: RequirementInput, p: ProfileInput, index: SkillIndex, cfg: MatchConfig, now: Date,
+  prepared?: PreparedScoring,
+): ScoredProfile | null {
   if (!p.isActive) return null;
   const sop = { ...DEFAULT_SOP, ...(cfg.sop ?? {}) };
   if (sop.pool === "bench_only" && p.status !== "BENCH") return null;
@@ -424,16 +454,12 @@ export function matchProfile(req: RequirementInput, p: ProfileInput, index: Skil
   if (hot.length) avail.score *= 0.6;
 
   // Skills
-  let mand = req.skills.filter((s) => s.importance === "MANDATORY");
-  let des = req.skills.filter((s) => s.importance === "DESIRED");
-  if (!mand.length && des.length) {
-    mand = des;
-    des = [];
-  }
+  const { mandatory: mand, desired: des } = prepared ?? effectiveSkills(req);
+  if (!mand.length) return null;
   const evidence: SkillEvidence[] = [];
   const evalSet = (set: typeof mand, strict: boolean) =>
     set.map((s) => {
-      let r = scoreSkill(s.skillId, s.minProficiency, p.skills, index, sop.minProficiency);
+      let r = prepared ? prepared.skill(s, p) : scoreSkill(s.skillId, s.minProficiency, p.skills, index, sop.minProficiency);
       if (strict && (r.kind === "parent" || r.kind === "related")) r = { ...r, kind: "missing", credit: 0 };
       const held = p.skills.get(s.skillId);
       evidence.push({
@@ -447,11 +473,10 @@ export function matchProfile(req: RequirementInput, p: ProfileInput, index: Skil
       return r.credit;
     });
   const mandCredits = evalSet(mand, sop.mandatoryDirectOnly);
-  const desCredits = evalSet(des, false);
   const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
-  const mandatoryCoverage = mand.length ? avg(mandCredits) : 0;
-  if (mand.length && mandatoryCoverage < cfg.minMandatoryCoverage) return null;
-  if (!mand.length) return null; // nothing to match on
+  const mandatoryCoverage = avg(mandCredits);
+  if (mandatoryCoverage < cfg.minMandatoryCoverage) return null;
+  const desCredits = evalSet(des, false);
 
   const W = cfg.weights;
   const components: Component[] = [];
@@ -468,7 +493,7 @@ export function matchProfile(req: RequirementInput, p: ProfileInput, index: Skil
   const grade = scoreGrade(p.grade, req.grade, cfg.gradeLadder);
   if (grade && sop.grade === "exact" && grade.bands !== 0) return null;
   if (grade && sop.grade === "within_bands" && (grade.bands == null || grade.bands > sop.gradeBands)) return null;
-  const loc = scoreLocation(p.location, p.country, req.location, req.country, req.workMode);
+  const loc = prepared ? prepared.location(p) : scoreLocation(p.location, p.country, req.location, req.country, req.workMode);
   if (loc && sop.location === "same_city" && loc.score < 1) return null;
   if (loc && sop.location === "same_country" && loc.score <= 0.2) return null;
   if (exp) components.push({ key: "experience", label: "Experience", score: exp.score, weight: W.experience, detail: exp.detail });
@@ -479,9 +504,6 @@ export function matchProfile(req: RequirementInput, p: ProfileInput, index: Skil
   const wsum = components.reduce((a, c) => a + c.weight, 0) || 1;
   const score = round((components.reduce((a, c) => a + c.score * c.weight, 0) / wsum) * 100);
 
-  const matched = evidence.filter((e) => e.kind === "exact" || e.kind === "specialization").map((e) => e.name);
-  const partial = evidence.filter((e) => e.kind === "parent" || e.kind === "related").map((e) => `${e.name} (via ${e.via})`);
-  const gaps = evidence.filter((e) => e.kind === "missing").map((e) => e.name);
   const mandatoryAllDirect = evidence.filter((e) => e.importance === "MANDATORY").every((e) => (e.kind === "exact" || e.kind === "specialization") && e.credit >= 0.85);
 
   if (exp && exp.score < 0.75) flags.push(exp.detail);
@@ -496,17 +518,23 @@ export function matchProfile(req: RequirementInput, p: ProfileInput, index: Skil
   else tier = "STRETCH";
   if (tier === "STRETCH" && !cfg.includeStretch) return null;
 
-  return {
+  const ranked = {
     profileId: p.id,
     score,
     tier,
     mandatoryCoverage: round(mandatoryCoverage, 3),
-    components: components.map((c) => ({ ...c, score: round(c.score, 3) })),
     skills: evidence,
-    matched,
-    partial,
-    gaps,
-    flags,
+  };
+  return {
+    ...ranked,
+    explain: () => ({
+      ...ranked,
+      components: components.map((c) => ({ ...c, score: round(c.score, 3) })),
+      matched: evidence.filter((e) => e.kind === "exact" || e.kind === "specialization").map((e) => e.name),
+      partial: evidence.filter((e) => e.kind === "parent" || e.kind === "related").map((e) => `${e.name} (via ${e.via})`),
+      gaps: evidence.filter((e) => e.kind === "missing").map((e) => e.name),
+      flags,
+    }),
   };
 }
 
@@ -530,9 +558,10 @@ const TIER_ORDER: Record<MatchTier, number> = { EXACT: 0, STRONG: 1, PARTIAL: 2,
 const STATUS_ORDER: Record<AvailabilityStatus, number> = { BENCH: 0, RELEASING: 1, ALLOCATED: 2, NOTICE: 3, UNAVAILABLE: 4 };
 
 /** Rank: tier → score → mandatory coverage → primary competency hits → bench first. */
-export function rankMatches(outcomes: MatchOutcome[], profiles: Map<string, ProfileInput>): MatchOutcome[] {
-  const primaryHits = (m: MatchOutcome) => m.skills.filter((s) => s.importance === "MANDATORY" && s.kind === "exact" && s.isPrimary).length;
-  return outcomes.sort((a, b) => {
+export function matchComparator(profiles: Map<string, ProfileInput>) {
+  type Ranked = Omit<ScoredProfile, "explain">;
+  const primaryHits = (m: Ranked) => m.skills.filter((s) => s.importance === "MANDATORY" && s.kind === "exact" && s.isPrimary).length;
+  return (a: Ranked, b: Ranked) => {
     if (TIER_ORDER[a.tier] !== TIER_ORDER[b.tier]) return TIER_ORDER[a.tier] - TIER_ORDER[b.tier];
     if (b.score !== a.score) return b.score - a.score;
     if (b.mandatoryCoverage !== a.mandatoryCoverage) return b.mandatoryCoverage - a.mandatoryCoverage;
@@ -542,7 +571,11 @@ export function rankMatches(outcomes: MatchOutcome[], profiles: Map<string, Prof
     const pa = profiles.get(a.profileId);
     const pb = profiles.get(b.profileId);
     return (STATUS_ORDER[pa?.status ?? "BENCH"] ?? 9) - (STATUS_ORDER[pb?.status ?? "BENCH"] ?? 9);
-  });
+  };
+}
+
+export function rankMatches(outcomes: MatchOutcome[], profiles: Map<string, ProfileInput>): MatchOutcome[] {
+  return outcomes.sort(matchComparator(profiles));
 }
 
 export function matchRequirement(
@@ -576,12 +609,7 @@ export function tallyExclusions(
   const counts = new Map<string, number>();
   const bump = (reason: string) => counts.set(reason, (counts.get(reason) ?? 0) + 1);
 
-  let mand = req.skills.filter((s) => s.importance === "MANDATORY");
-  let des = req.skills.filter((s) => s.importance === "DESIRED");
-  if (!mand.length && des.length) {
-    mand = des;
-    des = [];
-  }
+  const { mandatory: mand } = effectiveSkills(req);
   if (!mand.length) {
     return [{ reason: "This RGS has no mandatory skills to match on", count: profiles.length }];
   }

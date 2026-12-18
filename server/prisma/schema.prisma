@@ -197,6 +197,8 @@ model Requirement {
   poolExact          Int               @default(0)
   poolStrong         Int               @default(0)
   poolPartial        Int               @default(0)
+  /// Digest of the exact scoring inputs and stored top-N size, published with MatchResult.
+  matchFingerprint   String?
   startDate          DateTime?
   priority           Priority          @default(P2)
   status             RequirementStatus @default(OPEN)
@@ -387,6 +389,68 @@ model ImportBatch {
 
   requirements Requirement[]
   profiles     Profile[]
+  matchSnapshot MatchSnapshot?
+  rgsRuns       MatchRun[] @relation("RgsRuns")
+  poolRuns      MatchRun[] @relation("PoolRuns")
+}
+
+/// Compressed scoring inputs, kept outside the import history API.
+model MatchSnapshot {
+  batchId String @id
+  batch ImportBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  source String
+  rows Int
+  payload Bytes
+}
+
+enum MatchRunStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+model MatchRun {
+  id String @id @default(uuid())
+  quarterId String
+  rgsBatchId String
+  poolBatchId String
+  rgsBatch ImportBatch @relation("RgsRuns", fields: [rgsBatchId], references: [id], onDelete: Cascade)
+  poolBatch ImportBatch @relation("PoolRuns", fields: [poolBatchId], references: [id], onDelete: Cascade)
+  actorId String
+  actor String
+  publish Boolean
+  status MatchRunStatus @default(QUEUED)
+  createdAt DateTime @default(now())
+  startedAt DateTime?
+  finishedAt DateTime?
+  config Json
+  topN Int
+  total Int
+  people Int
+  done Int @default(0)
+  covered Int @default(0)
+  exact Int @default(0)
+  strong Int @default(0)
+  partial Int @default(0)
+  stretch Int @default(0)
+  stored Int @default(0)
+  error String?
+  results MatchRunRow[]
+
+  @@index([quarterId, createdAt])
+}
+
+model MatchRunRow {
+  runId String
+  run MatchRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  rgsId String
+  title String
+  counts Json
+  matches Json
+
+  @@id([runId, rgsId])
 }
 
 model AuditEvent {

@@ -7,7 +7,7 @@ import { audit } from "../lib/audit.js";
 import { notFound } from "../lib/errors.js";
 import { validate } from "../middleware/error.js";
 import { requirePermission } from "../middleware/auth.js";
-import { invalidatePool, matchesForProfile, rematch } from "../services/matching/service.js";
+import { invalidatePool, matchesForProfile, requestRematch } from "../services/matching/service.js";
 import { getSkillIndex } from "../services/skills/index.js";
 import { holdsPhrase, skillClause, skillPhrases } from "../services/skills/poolSearch.js";
 import { qProf } from "../services/quarters/context.js";
@@ -140,7 +140,7 @@ profilesRouter.patch(
     const p = await prisma.profile.update({ where: { id: req.params.id }, data });
     await audit(req.user!.id, "profile.update", "Profile", p.id, req.body);
     invalidatePool();
-    void rematch();
+    requestRematch();
     res.json(p);
   }),
 );

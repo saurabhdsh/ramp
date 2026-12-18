@@ -37,7 +37,10 @@ const schema = z.object({
   AI_TIMEOUT_MS: z.coerce.number().default(30000),
 
   // Matching
-  MATCH_TOP_N: z.coerce.number().default(50),
+  MATCH_TOP_N: z.coerce.number().int().nonnegative().default(50),
+  MATCH_ENGINE: z.enum(["indexed", "verify", "legacy"]).default("indexed"),
+  // 0 keeps scoring in-process. Limit worker copies on small API hosts.
+  MATCH_WORKERS: z.coerce.number().int().min(0).max(8).default(2),
   UPLOAD_MAX_MB: z.coerce.number().default(200),
 
   SEED_SUPERADMIN_EMAIL: z.string().default("admin@ramp.local"),

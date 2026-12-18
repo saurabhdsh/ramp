@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { useAuth } from "../stores/auth";
 import { Link } from "react-router-dom";
+import { RematchPanel, criteriaLines, type MatchConfig, type SopRules } from "../components/RematchPanel";
 import { Button, Card, ErrorState, Field, MetricCard, PageHeader, PriorityBadge, Skeleton, SkillChip, TierBadge, Toggle, inputClass, selectClass, td, th } from "../components/ui";
 import type { Tier } from "../lib/types";
 
@@ -246,16 +247,6 @@ function SkillEditor({ skill, all, onSaved }: { skill: SkillRow; all: SkillRow[]
 
 /* ── Matching settings ─────────────────────────────────────────────── */
 
-type SopRules = {
-  location: "flexible" | "same_country" | "same_city";
-  grade: "flexible" | "within_bands" | "exact";
-  gradeBands: 1 | 2;
-  experience: "flexible" | "in_band" | "tolerance";
-  experienceYears: number;
-  mandatoryDirectOnly: boolean;
-  minProficiency: number | null;
-  pool: "standard" | "bench_releasing" | "bench_only";
-};
 type SopDocument = { fileName: string; uploadedAt: string; excerpt: string; rulesRead: string[]; notApplied: string[] };
 type NoFitRecovery = {
   enabled: boolean;
@@ -264,10 +255,8 @@ type NoFitRecovery = {
   includeAllocated: boolean;
   includeStretch: boolean;
 };
-type Config = {
-  weights: Record<string, number>; thresholds: { exact: number; strong: number; partial: number }; minMandatoryCoverage: number; gradeLadder: string[];
-  releaseWindowDays: number; includeAllocated: boolean; includeStretch: boolean;
-  sop: SopRules; sopDocument: SopDocument | null;
+type Config = MatchConfig & {
+  sopDocument: SopDocument | null;
   noFitRecovery: NoFitRecovery;
 };
 
@@ -300,21 +289,6 @@ type RecoveryPreview = {
   }[];
 };
 
-function criteriaLines(sop: SopRules): string[] {
-  const lines: string[] = [];
-  if (sop.location === "same_city") lines.push("Only people in the same city as the RGS. A remote role stays open.");
-  if (sop.location === "same_country") lines.push("Only people in the same country as the RGS. Another city in that country still counts.");
-  if (sop.grade === "exact") lines.push("Grade must be the grade on the RGS.");
-  if (sop.grade === "within_bands") lines.push(`Grade may be up to ${sop.gradeBands} band${sop.gradeBands > 1 ? "s" : ""} above or below the RGS.`);
-  if (sop.experience === "in_band") lines.push("Experience must overlap the band on the RGS.");
-  if (sop.experience === "tolerance") lines.push(`Experience may sit up to ${sop.experienceYears} year${sop.experienceYears === 1 ? "" : "s"} outside the band.`);
-  if (sop.mandatoryDirectOnly) lines.push("A mandatory skill counts only when the person holds that skill or a narrower one.");
-  if (sop.minProficiency) lines.push(`A skill counts only at proficiency E${sop.minProficiency} or above.`);
-  if (sop.pool === "bench_only") lines.push("Only people on the bench.");
-  if (sop.pool === "bench_releasing") lines.push("Bench and releasing people. Allocated people are left out.");
-  if (!lines.length) lines.push("Standard matching. Scores apply, and nobody is removed by an extra rule.");
-  return lines;
-}
 const WEIGHT_LABEL: Record<string, string> = { mandatory: "Mandatory skills", desired: "Desired skills", experience: "Experience", grade: "Grade", location: "Location", availability: "Availability" };
 
 export function SettingsPage() {
@@ -324,10 +298,10 @@ export function SettingsPage() {
   const q = useQuery({ queryKey: ["settings"], queryFn: () => api<{ config: Config; ai: { enabled: boolean; provider: string; configured: string; asks: number; avgLatencyMs: number } }>("/api/admin/settings") });
   const [cfg, setCfg] = useState<Config | null>(null);
   const [sopNote, setSopNote] = useState("");
-  useEffect(() => {
-    if (!q.data) return;
+  const saved = useMemo<Config | null>(() => {
+    if (!q.data) return null;
     const c = q.data.config;
-    setCfg({
+    return {
       ...c,
       noFitRecovery: c.noFitRecovery ?? {
         enabled: true,
@@ -345,8 +319,9 @@ export function SettingsPage() {
         includeAllocated: true,
         includeStretch: true,
       },
-    });
+    };
   }, [q.data]);
+  useEffect(() => setCfg(saved), [saved]);
   const refresh = (config: Config) => {
     setCfg(config);
     qc.invalidateQueries({ queryKey: ["settings"] });
@@ -421,6 +396,12 @@ export function SettingsPage() {
   return (
     <div className="space-y-6">
       <PageHeader eyebrow="Control" title="Matching settings" subtitle="The policy behind every score. Changes re-match all active RGS and are audited." />
+      {can("match:run") && (
+        <RematchPanel
+          unsaved={JSON.stringify(cfg) !== JSON.stringify(saved)}
+          saving={save.isPending || upload.isPending || clearSop.isPending || saveRecovery.isPending}
+        />
+      )}
       <div className="grid gap-6 xl:grid-cols-2">
         <Card title={`Score weights · total ${total}`}>
           <div className="space-y-4">

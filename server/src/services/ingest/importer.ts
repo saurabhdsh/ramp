@@ -8,6 +8,7 @@ import { badRequest } from "../../lib/errors.js";
 import { splitRequiredOptional } from "../skills/normalizer.js";
 import { getSkillIndex, invalidateSkillIndex, newResolveContext, resolveTokens, type ResolveContext, type ResolvedSkill } from "../skills/index.js";
 import { countryForStaffing } from "../matching/engine.js";
+import { captureSnapshot } from "../matching/snapshots.js";
 import {
   cancelRematch,
   invalidatePool,
@@ -678,6 +679,16 @@ export async function commitImport(opts: {
     competencyStats.uniqueNormalizedCompetencies = uniq.length;
   }
 
+  // Preserve the normalized inputs before a later workbook can upsert the same IDs.
+  // A snapshot failure must not roll back an otherwise successful import.
+  if (loaded && !failed) {
+    try {
+      const snapshot = await captureSnapshot(batch, seenKeys.size, "IMPORT");
+      if (snapshot) await prisma.matchSnapshot.create({ data: { batchId: batch.id, ...snapshot }, select: { batchId: true } });
+    } catch (err) {
+      logger.error("could not preserve import for re-match", { batchId: batch.id, err: String(err) });
+    }
+  }
   const done = await prisma.importBatch.update({
     where: { id: batch.id },
     data: {
@@ -747,7 +758,7 @@ export async function commitImport(opts: {
     const summary = {
       normalizationVersion: COMPETENCY_NORMALIZATION_VERSION,
       ...competencyStats,
-      matchingStatus: "running" as const,
+      matchingStatus: "queued" as const,
       matchingQueuedAt: new Date().toISOString(),
       matchingPoolSize: poolCount,
       matchingRgsCount: openRgsCount,
@@ -829,34 +840,21 @@ export async function commitImport(opts: {
   return { batch: batchOut, deactivated, closed, rematch: rm, intelligence, matchingDeferred };
 }
 
-/** One rematch at a time — overlapping pool uploads should queue, not thrash the DB. */
-let rematchChain: Promise<void> = Promise.resolve();
 let activeMatchingBatchId: string | null = null;
 
-async function patchBatchMatching(
-  batchId: string,
-  patch: Record<string, unknown>,
-) {
-  const prev = await prisma.importBatch.findUnique({
-    where: { id: batchId },
-    select: { intelligenceSummary: true },
-  });
-  const summary =
-    prev?.intelligenceSummary && typeof prev.intelligenceSummary === "object"
-      ? { ...(prev.intelligenceSummary as Record<string, unknown>) }
-      : {};
-  await prisma.importBatch.update({
-    where: { id: batchId },
-    data: { intelligenceSummary: { ...summary, ...patch } as Prisma.InputJsonValue },
-  });
+// Import completion and the first matching update can race. Merge in Postgres
+// so neither writer can restore an older snapshot of the other's progress.
+async function patchBatchMatching(batchId: string, patch: Record<string, unknown>) {
+  await prisma.$executeRaw`
+    UPDATE "ImportBatch"
+    SET "intelligenceSummary" = COALESCE("intelligenceSummary", '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb
+    WHERE "id" = ${batchId}`;
 }
 
 /** Cancel in-flight background rematch and mark any running import jobs as cancelled. */
 export async function stopBackgroundMatching() {
   const batchId = activeMatchingBatchId;
   cancelRematch();
-  // Drop queued work after the current cancelled rematch settles
-  rematchChain = rematchChain.catch(() => undefined).then(() => undefined);
   activeMatchingBatchId = null;
 
   const recent = await prisma.importBatch.findMany({
@@ -907,20 +905,7 @@ export type ImportJobSnapshot = ImportProgress & {
 
 const importJobs = new Map<string, ImportJobSnapshot>();
 
-async function patchBatchImportProgress(batchId: string, patch: Record<string, unknown>) {
-  const prev = await prisma.importBatch.findUnique({
-    where: { id: batchId },
-    select: { intelligenceSummary: true },
-  });
-  const summary =
-    prev?.intelligenceSummary && typeof prev.intelligenceSummary === "object"
-      ? { ...(prev.intelligenceSummary as Record<string, unknown>) }
-      : {};
-  await prisma.importBatch.update({
-    where: { id: batchId },
-    data: { intelligenceSummary: { ...summary, ...patch } as Prisma.InputJsonValue },
-  });
-}
+const patchBatchImportProgress = patchBatchMatching;
 
 /**
  * Talent Pool imports of ~10k+ rows hold the HTTP stream open longer than Safari / Azure idle
@@ -1178,69 +1163,65 @@ export async function getImportMatchingProgress(batchId: string) {
   };
 }
 
+/** Rebuild interrupted import matches from committed data after the API restarts. */
+export async function recoverBackgroundRematches() {
+  // Upload workers are process-local. An abandoned PROCESSING row would
+  // otherwise block selecting a pair in this quarter indefinitely.
+  await prisma.$executeRaw`
+    UPDATE "ImportBatch" SET status = 'FAILED', "finishedAt" = CURRENT_TIMESTAMP,
+      "intelligenceSummary" = COALESCE("intelligenceSummary", '{}'::jsonb)
+        || '{"importStatus":"failed","importError":"Import interrupted by server restart. Please upload again."}'::jsonb
+    WHERE status = 'PROCESSING'
+  `;
+  const interrupted = await prisma.importBatch.findMany({
+    where: {
+      status: { in: ["COMPLETED", "COMPLETED_WITH_ERRORS"] },
+      OR: ["running", "queued"].map((status) => ({
+        intelligenceSummary: { path: ["matchingStatus"], equals: status },
+      })),
+    },
+    select: { id: true, quarterId: true, intelligenceSummary: true },
+    orderBy: { createdAt: "asc" },
+  });
+  for (const batch of interrupted) {
+    const summary = batch.intelligenceSummary as Record<string, unknown>;
+    scheduleBackgroundRematch(batch.quarterId, batch.id, Number(summary.matchingPoolSize ?? 0), Number(summary.matchingTotal ?? 0));
+  }
+}
+
 function scheduleBackgroundRematch(
   quarterId: string,
   batchId: string,
   poolCount: number,
   openRgsCount: number,
 ) {
-  rematchChain = rematchChain
-    .then(async () => {
-      activeMatchingBatchId = batchId;
-      logger.info("background rematch starting", { quarterId, batchId, poolCount, openRgsCount });
-      const t0 = Date.now();
-      let lastPersist = 0;
-      try {
-        await patchBatchMatching(batchId, {
-          matchingStatus: "running",
-          matchingDone: 0,
-          matchingTotal: openRgsCount,
-          matchingPoolSize: poolCount,
-        });
-        const rm = await rematch(undefined, quarterId, async ({ done, total }) => {
-          // Persist periodically so the UI can show "45 of 733" without thrashing the DB pool
-          const step = total > 1000 ? 25 : 5;
-          if (done === total || done - lastPersist >= step || done === 1) {
-            lastPersist = done;
-            await patchBatchMatching(batchId, {
-              matchingStatus: "running",
-              matchingDone: done,
-              matchingTotal: total,
-              matchingPoolSize: poolCount,
-            }).catch(() => undefined);
-          }
-        });
-        await patchBatchMatching(batchId, {
-          matchingStatus: "done",
-          matchingDone: rm.requirements,
-          matchingTotal: rm.requirements,
-          matchingFinishedAt: new Date().toISOString(),
-          matchingRequirements: rm.requirements,
-          matchingMatches: rm.matches,
-          matchingMs: rm.ms,
-        });
-        logger.info("background rematch complete", { quarterId, batchId, ...rm, wallMs: Date.now() - t0 });
-      } catch (err) {
-        if (err instanceof RematchCancelledError) {
-          logger.info("background rematch cancelled", { quarterId, batchId });
-          await patchBatchMatching(batchId, {
-            matchingStatus: "failed",
-            matchingError: "Stopped by user",
-            matchingFinishedAt: new Date().toISOString(),
-          }).catch(() => undefined);
-        } else {
-          logger.error("background rematch failed", { quarterId, batchId, err: String(err) });
-          await patchBatchMatching(batchId, {
-            matchingStatus: "failed",
-            matchingError: err instanceof Error ? err.message : String(err),
-            matchingFinishedAt: new Date().toISOString(),
-          }).catch(() => undefined);
-        }
-      } finally {
-        if (activeMatchingBatchId === batchId) activeMatchingBatchId = null;
-      }
+  const started = async () => {
+    activeMatchingBatchId = batchId;
+    logger.info("background rematch starting", { quarterId, batchId, poolCount, openRgsCount });
+    await patchBatchMatching(batchId, {
+      matchingStatus: "running", matchingDone: 0, matchingTotal: openRgsCount, matchingPoolSize: poolCount,
+    });
+  };
+  void rematch(undefined, quarterId, async ({ done, total }) => {
+    await patchBatchMatching(batchId, { matchingDone: done, matchingTotal: total });
+  }, started)
+    .then(async (rm) => {
+      await patchBatchMatching(batchId, {
+        matchingStatus: "done", matchingDone: rm.requirements, matchingTotal: rm.requirements,
+        matchingFinishedAt: new Date().toISOString(), matchingRequirements: rm.requirements,
+        matchingMatches: rm.matches, matchingMs: rm.ms,
+      });
+      logger.info("background rematch complete", { quarterId, batchId, ...rm });
+    }, async (err) => {
+      const stopped = err instanceof RematchCancelledError;
+      if (!stopped) logger.error("background rematch failed", { quarterId, batchId, err: String(err) });
+      await patchBatchMatching(batchId, {
+        matchingStatus: "failed", matchingFinishedAt: new Date().toISOString(),
+        matchingError: stopped ? "Stopped by user" : err instanceof Error ? err.message : String(err),
+      });
     })
-    .catch((err) => {
-      logger.error("background rematch chain error", { err: String(err) });
+    .catch((err) => logger.error("background rematch status failed", { batchId, err: String(err) }))
+    .finally(() => {
+      if (activeMatchingBatchId === batchId) activeMatchingBatchId = null;
     });
 }

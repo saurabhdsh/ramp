@@ -11,7 +11,7 @@ import { invalidateSkillIndex } from "../services/skills/index.js";
 import { normKey } from "../services/skills/normalizer.js";
 import { peopleBySkill } from "../services/ask/columns.js";
 import { qProf, qReq } from "../services/quarters/context.js";
-import { invalidatePool, rematch, ACTIVE_RGS_STATUSES } from "../services/matching/service.js";
+import { invalidatePool, requestRematch, ACTIVE_RGS_STATUSES } from "../services/matching/service.js";
 
 export const skillsRouter = Router();
 
@@ -239,7 +239,7 @@ skillsRouter.patch(
     invalidateSkillIndex();
     invalidatePool();
     await audit(req.user!.id, "skill.update", "Skill", s.id, req.body);
-    void rematch();
+    requestRematch();
     res.json(s);
   }),
 );
@@ -275,7 +275,7 @@ skillsRouter.post(
     invalidateSkillIndex();
     invalidatePool();
     await audit(req.user!.id, "skill.merge", "Skill", into.id, { from: from.name, into: into.name });
-    void rematch();
+    requestRematch();
     res.json({ ok: true });
   }),
 );
@@ -292,7 +292,7 @@ skillsRouter.post(
     ]);
     invalidateSkillIndex();
     await audit(req.user!.id, "skill.relate", "Skill", fromId, { toId, weight });
-    void rematch();
+    requestRematch();
     res.status(201).json({ ok: true });
   }),
 );

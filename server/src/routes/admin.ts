@@ -14,6 +14,7 @@ import { DEFAULT_SOP } from "../services/matching/sop.js";
 import { extractSopText } from "../services/matching/sopFile.js";
 import { readSop } from "../services/matching/sopInterpret.js";
 import { rematch } from "../services/matching/service.js";
+import { listRematches, rematchResults, startRematch } from "../services/matching/rematches.js";
 import { aiEnabled, env } from "../config/env.js";
 import { providerLabel } from "../services/ai/provider.js";
 
@@ -251,6 +252,36 @@ adminRouter.delete(
     await audit(req.user!.id, "settings.sop_clear", "Setting", "match.config", { fileName: current.sopDocument?.fileName ?? null });
     const rm = await rematch();
     res.json({ config: await getMatchConfig(), rematch: rm });
+  }),
+);
+
+const historyPage = z.coerce.number().int().positive().max(1_000_000).default(1);
+adminRouter.get(
+  "/rematches",
+  requirePermission("match:run"),
+  validate(z.object({ page: historyPage }), "query"),
+  h(async (req, res) => {
+    res.json(await listRematches(req.quarterId!, Number(req.query.page)));
+  }),
+);
+
+adminRouter.post(
+  "/rematches",
+  requirePermission("match:run"),
+  validate(z.object({ rgsBatchId: z.string().min(1).max(100), poolBatchId: z.string().min(1).max(100), publish: z.boolean() }).strict()),
+  h(async (req, res) => {
+    const run = await startRematch(req.quarterId!, req.body, req.user!);
+    await audit(req.user!.id, "match.rematch_selected", "MatchRun", run.id, { quarterId: req.quarterId, ...req.body });
+    res.status(202).json(run);
+  }),
+);
+
+adminRouter.get(
+  "/rematches/:id/results",
+  requirePermission("match:run"),
+  validate(z.object({ page: historyPage, search: z.string().trim().max(200).default("") }), "query"),
+  h(async (req, res) => {
+    res.json(await rematchResults(req.quarterId!, req.params.id, Number(req.query.page), String(req.query.search)));
   }),
 );
 

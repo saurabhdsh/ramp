@@ -7,6 +7,7 @@ import { getSkillIndex } from "../skills/index.js";
 import type { SkillIndex } from "../skills/normalizer.js";
 import { getMatchConfig } from "../settings/index.js";
 import { activeQuarterId } from "../quarters/context.js";
+import { runIndexed } from "./runIndexed.js";
 import {
   countryForStaffing,
   matchProfile,
@@ -49,13 +50,26 @@ export async function loadPool(force = false, quarterId = activeQuarterId()): Pr
   const key = quarterId ?? "";
   const cached = poolCache.get(key);
   if (!force && cached && Date.now() - cached.at < POOL_TTL_MS) return cached.profiles;
+  const profiles = await readProfiles(quarterId);
+  poolCache.set(key, { at: Date.now(), profiles });
+  return profiles;
+}
+
+/** A batch-scoped read must never replace the live quarter cache. */
+export async function readProfiles(quarterId: string | null, importBatchId?: string): Promise<ProfileInput[]> {
   const rows = await prisma.profile.findMany({
-    where: { isActive: true, ...(quarterId ? { quarterId } : {}) },
-    include: {
-      skills: true,
+    where: { isActive: true, ...(quarterId ? { quarterId } : {}), importBatchId },
+    select: {
+      id: true, employeeId: true, name: true, grade: true, designation: true,
+      totalExperience: true, experienceMax: true, location: true, country: true,
+      status: true, availableFrom: true, isActive: true,
+      skills: { select: {
+        skillId: true, proficiency: true, years: true, isPrimary: true, proficiencyCode: true,
+        proficiencyFramework: true, experienceOperator: true, originalName: true, sourceColumn: true,
+      } },
       pipeline: {
         where: { stage: { in: ["SHORTLISTED", "PROPOSED", "INTERVIEW", "SELECTED"] } },
-        include: { requirement: { select: { rgsId: true, status: true } } },
+        select: { requirementId: true, stage: true, requirement: { select: { rgsId: true, status: true } } },
       },
     },
   });
@@ -91,7 +105,6 @@ export async function loadPool(force = false, quarterId = activeQuarterId()): Pr
       .filter((e) => e.requirement.status !== "CANCELLED" && e.requirement.status !== "FULFILLED")
       .map((e) => ({ requirementId: e.requirementId, rgsId: e.requirement.rgsId, stage: e.stage })),
   }));
-  poolCache.set(key, { at: Date.now(), profiles });
   return profiles;
 }
 
@@ -181,9 +194,9 @@ export async function liveMatch(requirementId: string, overrides: Partial<MatchC
   };
 }
 
-/** Recompute and persist the top-N for active requirements. Called after every import. */
 /** Bumped by cancelRematch() so long-running rematch loops exit promptly. */
 let rematchGeneration = 0;
+let queue = Promise.resolve();
 
 export class RematchCancelledError extends Error {
   constructor() {
@@ -201,29 +214,98 @@ export function isRematchCancelled(generation: number) {
   return generation !== rematchGeneration;
 }
 
+export function enqueueMatch<T>(work: (checkCancelled: () => void) => Promise<T>) {
+  const generation = rematchGeneration;
+  const checkCancelled = () => {
+    if (isRematchCancelled(generation)) throw new RematchCancelledError();
+  };
+  // All triggers (imports, policy changes, profile edits and manual runs) share
+  // one writer. A queued run always reads fresh inputs after its predecessor.
+  const task = queue.then(async () => {
+    checkCancelled();
+    return work(checkCancelled);
+  });
+  queue = task.then(() => undefined, () => undefined);
+  return task;
+}
+
 export async function rematch(
   requirementIds?: string[],
   quarterId = activeQuarterId(),
   onProgress?: (p: { done: number; total: number }) => void | Promise<void>,
+  onStart?: () => Promise<void>,
 ) {
-  const generation = rematchGeneration;
+  return enqueueMatch(async (checkCancelled) => {
+    await onStart?.();
+    const quarters = quarterId ? [quarterId] : (await prisma.quarter.findMany({ select: { id: true } })).map((q) => q.id);
+    const result = { requirements: 0, matches: 0, ms: 0 };
+    for (const id of quarters) {
+      checkCancelled();
+      const part = await rematchQuarter(requirementIds, id, checkCancelled, onProgress);
+      result.requirements += part.requirements;
+      result.matches += part.matches;
+      result.ms += part.ms;
+    }
+    return result;
+  });
+}
+
+/** Non-blocking edit triggers must not crash the API on cancellation or failure. */
+export function requestRematch() {
+  void rematch().catch((err) => {
+    if (!(err instanceof RematchCancelledError)) logger.error("edit rematch failed", { err: String(err) });
+  });
+}
+
+async function rematchQuarter(
+  requirementIds: string[] | undefined,
+  quarterId: string,
+  checkCancelled: () => void,
+  onProgress?: (p: { done: number; total: number }) => void | Promise<void>,
+) {
   const t0 = Date.now();
   const cfg = await getMatchConfig();
   const [pool, index] = await Promise.all([loadPool(true, quarterId), getSkillIndex(true)]);
-  if (isRematchCancelled(generation)) throw new RematchCancelledError();
+  checkCancelled();
   const reqs = await prisma.requirement.findMany({
     where: {
       ...(requirementIds?.length ? { id: { in: requirementIds } } : { status: { in: [...ACTIVE_RGS_STATUSES] } }),
       ...(quarterId ? { quarterId } : {}),
     },
-    include: { skills: true },
+    include: { skills: true, _count: { select: { matches: true } } },
   });
   let written = 0;
   const total = reqs.length;
-  // Progress for UI: less chatty on huge books so we do not fight the rematch for pool slots.
-  const progressEvery = onProgress ? (total > 1000 ? 25 : total > 200 ? 10 : 1) : total > 200 ? 10 : total > 50 ? 5 : 1;
+  logger.info("rematch loaded", { quarterId, total, people: pool.length, loadMs: Date.now() - t0, engine: env.MATCH_ENGINE });
+  let lastProgress = 0;
+  const progress = async (done: number) => {
+    if (!onProgress || (done !== total && Date.now() - lastProgress < 500)) return;
+    lastProgress = Date.now();
+    try {
+      await onProgress({ done, total });
+    } catch {
+      /* reporting cannot fail the job */
+    }
+  };
+  if (env.MATCH_ENGINE !== "legacy") {
+    const targets = reqs.map((r) => {
+      const country = countryForStaffing(r.workMode, r.location, r.country);
+      const changed = country && country !== r.country ? country : undefined;
+      if (changed) r.country = changed;
+      return {
+        input: toRequirementInput(r, index), country: changed, expectedUpdatedAt: r.updatedAt,
+        // Explicit single-RGS rematch remains a forced refresh.
+        previous: requirementIds?.length ? null : r.matchFingerprint, stored: r._count.matches,
+      };
+    });
+    written = await runIndexed({
+      pool, index, cfg, targets, checkCancelled, progress, limit: env.MATCH_TOP_N,
+      workers: env.MATCH_WORKERS, verify: env.MATCH_ENGINE === "verify",
+    });
+    return { requirements: total, matches: written, ms: Date.now() - t0 };
+  }
   for (let i = 0; i < reqs.length; i++) {
-    if (isRematchCancelled(generation)) throw new RematchCancelledError();
+    checkCancelled();
     const r = reqs[i];
     const country = countryForStaffing(r.workMode, r.location, r.country);
     const countryChanged = Boolean(country && country !== r.country);
@@ -242,14 +324,7 @@ export async function rematch(
       top,
     );
     written += top.length;
-    const done = i + 1;
-    if (done === total || done % progressEvery === 0) {
-      try {
-        await onProgress?.({ done, total });
-      } catch {
-        /* ignore */
-      }
-    }
+    await progress(i + 1);
   }
   logger.info("rematch complete", { requirements: reqs.length, written, ms: Date.now() - t0 });
   return { requirements: reqs.length, matches: written, ms: Date.now() - t0 };
@@ -290,6 +365,7 @@ async function persistRequirementMatches(
               poolExact: counts.poolExact,
               poolStrong: counts.poolStrong,
               poolPartial: counts.poolPartial,
+              matchFingerprint: null,
             },
           });
           await tx.matchResult.deleteMany({ where: { requirementId } });
