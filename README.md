@@ -14,6 +14,8 @@ docs/      MATCHING.md — the scoring model in detail
 
 See [`ARCHITECTURE.md`](ARCHITECTURE.md), [`DATA_MODEL.md`](DATA_MODEL.md) and [`docs/MATCHING.md`](docs/MATCHING.md).
 
+**[Matching V2 performance and Re-Match guide](docs/MATCHING_V2_PERFORMANCE_GUIDE.md)** — select imports, read Match History, understand the optimizations, reproduce the benchmarks and monitor Azure runs.
+
 ## What it does
 
 | Capability | Where |
